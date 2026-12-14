@@ -49,6 +49,11 @@ func depth() -> float:
 	return clampf(0.5 - local_offset().z / (2.0 * TRAVEL.z), 0.0, 1.0)
 
 
+func outward_speed() -> float:
+	# Use velocity before the travel clamp so a fast stroke reaching the limit can still register.
+	return maxf(_velocity.rotated(Vector3.UP, yaw).z, 0.0)
+
+
 func step(delta: float, left: Vector2, right: Vector2, keys_left: Vector2,
 		keys_right: Vector2, can_move: bool) -> float:
 	left = _deadzone(left)

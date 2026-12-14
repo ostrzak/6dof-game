@@ -5,7 +5,6 @@ enum Speaker { AIA, LLEM }
 enum Hand { SHOULDER, WIDE, OFFER }
 enum Prompt { NONE, CHECK_IN, CONTINUE, AFFIRM, REJOIN }
 enum Advice { NONE, PACE, DEPTH, YAW, WIDER_RIGHT, LEFT_GENTLER, RIGHT_GENTLER, LEFT_FIRMER, RIGHT_FIRMER, FASTER }
-enum ContactLoss { NONE, WITHDRAWAL, MISALIGNMENT }
 
 const LENGTH := 324.0
 const PARTNER_PAUSE_AT := 14.0
@@ -43,9 +42,9 @@ const ALIGNMENT_MISS_HOLD := 1.2
 const ALIGNMENT_CONFIRM_HOLD := 0.75
 const ALIGNMENT_CONFIRM_COOLDOWN := 6.5
 
-const WITHDRAWAL_DEPTH := 0.075
-const CONTACT_LIMITS := Vector3(0.19, 0.125, 0.49)
-const CONTACT_LOSS_HOLD := 0.28
+const SLIP_DEPTH_LIMIT := 0.04
+const SLIP_MIN_OUTWARD_SPEED := 0.32
+const SLIP_MIN_AROUSAL := 0.80
 const REJOIN_SETTLE_TIME := 0.8
 
 const BASE_AROUSAL := 0.10
@@ -71,7 +70,6 @@ var finish_committed := false
 var climax_at := -INF
 var partner_paused := false
 var partner_agreed := false
-var contact_loss := ContactLoss.NONE
 var alignment_confirmed_at := -INF
 var hands: Array[Hand] = [Hand.SHOULDER, Hand.SHOULDER]
 var joined: Array[bool] = [false, false]
@@ -91,7 +89,6 @@ var _slow_motion := 0.0
 var _alignment_outside_time := 0.0
 var _alignment_recovery_time := 0.0
 var _alignment_pending := false
-var _contact_loss_time := 0.0
 var _firm_hand := -1
 var _light_hand := -1
 var _depth := 0.5
@@ -148,7 +145,7 @@ func cycle_hand(hand: int) -> void:
 
 
 func advance(delta: float, movement_pace: float, depth: float = 0.5, angle: float = 0.0,
-		grip: Vector2 = Vector2.ZERO, has_motion_input: bool = false, shift: Vector2 = Vector2.ZERO) -> void:
+		grip: Vector2 = Vector2.ZERO, has_motion_input: bool = false, outward_speed: float = 0.0) -> void:
 	if phase == Phase.COMPLETE:
 		return
 	age = minf(age + delta, LENGTH)
@@ -165,7 +162,7 @@ func advance(delta: float, movement_pace: float, depth: float = 0.5, angle: floa
 	_depth = depth
 	_angle = angle
 	if phase == Phase.ACTIVE:
-		if not _lost_contact(delta, shift):
+		if not _slipped_out(outward_speed):
 			_update_active(delta, movement_pace, grip, has_motion_input)
 	else:
 		pace = 0.0
@@ -239,17 +236,9 @@ func rumble() -> Vector2:
 	return Vector2(strength * beat, strength * strength * beat * 0.88)
 
 
-func _lost_contact(delta: float, shift: Vector2) -> bool:
-	var contact_offset := Vector3(shift.x, maxf(shift.y, 0.0), _angle - preferred_yaw()) / CONTACT_LIMITS
-	var cause := ContactLoss.NONE
-	if _depth <= WITHDRAWAL_DEPTH:
-		cause = ContactLoss.WITHDRAWAL
-	elif contact_offset.length_squared() >= 1.0:
-		cause = ContactLoss.MISALIGNMENT
-	_contact_loss_time = 0.0 if cause == ContactLoss.NONE else _contact_loss_time + delta
-	if _contact_loss_time < CONTACT_LOSS_HOLD:
+func _slipped_out(outward_speed: float) -> bool:
+	if _depth > SLIP_DEPTH_LIMIT or outward_speed < SLIP_MIN_OUTWARD_SPEED or arousal < SLIP_MIN_AROUSAL:
 		return false
-	contact_loss = cause
 	_gesture_until = age + 1.6
 	_take_rest("You slipped out. Let’s line up again.", REJOIN_SETTLE_TIME, Phase.DISENGAGED)
 	return true
@@ -423,7 +412,6 @@ func _take_rest(message: String, wait: float, next_phase: Phase = Phase.REST) ->
 	_alignment_outside_time = 0.0
 	_alignment_recovery_time = 0.0
 	_alignment_pending = false
-	_contact_loss_time = 0.0
 	_comfortable_motion = 0.0
 	_climax_interrupted = climax_at > -INF
 	_settle_at = age + wait
@@ -455,7 +443,6 @@ func _answer() -> void:
 				partner_agreed = true
 			_next_feedback_at = age + 2.6
 			if rejoining:
-				contact_loss = ContactLoss.NONE
 				_depth = preferred_depth()
 				_angle = preferred_yaw()
 				_say(Speaker.AIA, "Yes. Let’s go gently.")

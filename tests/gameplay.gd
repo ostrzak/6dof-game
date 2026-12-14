@@ -241,15 +241,27 @@ func _test_recovery_feedback() -> void:
 
 
 func _test_disengagement() -> void:
+	var opening := Encounter.new()
+	_tick(opening, 0.90, 0.98, 0.01, -Motion.TURN_LIMIT, Vector2.ZERO, 0.72)
+	_check(opening.phase == Encounter.Phase.ACTIVE, "a fast full pullback at the opening leaves contact active")
+	opening.check_in()
+	_tick(opening, 0.85, 0.38, 0.01)
+	_check(opening.phase == Encounter.Phase.ACTIVE and opening.line.contains("deeper"),
+		"shallow movement is available for preference feedback")
+
 	var encounter := Encounter.new()
+	encounter.age = 312.0
+	encounter.partner_paused = true
+	encounter.finish_committed = true
+	encounter.arousal = 0.84
 	_check(not encounter.request_rejoin(), "the rejoin button acts only after disengagement")
-	_tick(encounter, 0.16, 0.4, 0.04)
-	_tick(encounter, 0.10, 0.4, 0.53)
-	_tick(encounter, 0.16, 0.4, 0.04)
-	_check(encounter.phase == Encounter.Phase.ACTIVE, "separate brief pullbacks leave contact active")
-	_tick(encounter, 0.20, 0.4, 0.04)
-	_check(encounter.phase == Encounter.Phase.DISENGAGED and encounter.contact_loss == Encounter.ContactLoss.WITHDRAWAL,
-		"a sustained pullback disengages and records the cause")
+	_tick(encounter, 0.20, 0.95, 0.10, Motion.TURN_LIMIT, Vector2.ZERO, 0.70)
+	_check(encounter.phase == Encounter.Phase.ACTIVE, "a fast stroke before the outer edge leaves contact active even late")
+	_tick(encounter, 0.40, 0.20, 0.0, -Motion.TURN_LIMIT, Vector2.ZERO, 0.15)
+	_tick(encounter, 0.20, 0.0, 0.0)
+	_check(encounter.phase == Encounter.Phase.ACTIVE, "a gentle retreat and settling at the outer edge leave contact active")
+	_tick(encounter, DT, 0.95, 0.02, 0.0, Vector2.ZERO, 0.64)
+	_check(encounter.phase == Encounter.Phase.DISENGAGED, "a fast outward stroke at the travel limit near climax disengages")
 	encounter.check_in()
 	_tick(encounter, 1.5, 0.6)
 	_check(encounter.phase == Encounter.Phase.DISENGAGED and encounter.rumble() == Vector2.ZERO and not encounter.kiss(),
@@ -259,25 +271,8 @@ func _test_disengagement() -> void:
 	_check(encounter.phase == Encounter.Phase.REJOIN_INVITATION, "the encounter waits for Aia’s reply")
 	_tick(encounter, 0.55)
 	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.line.begins_with("Yes")
-		and is_equal_approx(encounter.alignment_fit(), 1.0), "Aia’s agreement restores aligned contact")
-
-	var off_axis := Encounter.new()
-	_tick(off_axis, 0.32, 0.4, 0.53, 0.10, Vector2.ZERO, Vector2(0.145, 0.09))
-	_check(off_axis.contact_loss == Encounter.ContactLoss.MISALIGNMENT, "combined lift and side shift can disengage at normal depth")
-
-	var scheduled := Encounter.new()
-	_tick(scheduled, 13.45, 0.4)
-	_tick(scheduled, 0.32, 0.4, 0.04)
-	scheduled.request_rejoin()
-	_tick(scheduled, 0.38)
-	_check(scheduled.phase == Encounter.Phase.DISENGAGED and scheduled.partner_paused,
-		"Aia’s scheduled pause preserves the need to rejoin and cancels an outstanding invitation")
-	scheduled.request_rejoin()
-	_tick(scheduled, 1.20)
-	_check(scheduled.phase == Encounter.Phase.REJOIN_INVITATION, "a rejoin invitation waits through Aia’s breathing break")
-	_tick(scheduled, 1.65)
-	_check(scheduled.phase == Encounter.Phase.ACTIVE and scheduled.partner_agreed
-		and scheduled.preferred_depth() == Encounter.RESUME_DEPTH, "rejoining after Aia’s pause uses her new preference")
+		and is_equal_approx(encounter.alignment_fit(), 1.0) and encounter.preferred_depth() == Encounter.RESUME_DEPTH,
+		"Aia’s agreement restores contact at her current alignment")
 
 
 func _test_partner_touches() -> void:
@@ -422,9 +417,27 @@ func _test_rejoin_controls() -> void:
 	_key(KEY_DOWN, true)
 	await _frames(65)
 	_key(KEY_DOWN, false)
-	await _frames(26)
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.motion.depth() <= Encounter.SLIP_DEPTH_LIMIT,
+		"the original opening pullback reaches full travel without slipping")
+	game.restart()
+	game.encounter.age = 312.0
+	game.encounter.partner_paused = true
+	game.encounter.partner_agreed = true
+	game.encounter.finish_committed = true
+	game.encounter.arousal = 0.84
+	for frame in 64:
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2(0.66, -0.75), Vector2(0.85, 0.0))
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.motion.offset.y > 0.11 and game.motion.yaw > 0.40,
+		"combined side shift, lift and full yaw remain active even with late arousal")
+	game.motion.reset()
+	game.motion.align_to(0.33, game.encounter.preferred_yaw())
+	for frame in 15:
+		_joy_axis(JOY_AXIS_RIGHT_Y, frame / 14.0)
+		await _frames(1)
+	_joy_axis(JOY_AXIS_RIGHT_Y, 0.0)
+	await _frames(37)
 	_check(game.encounter.phase == Encounter.Phase.DISENGAGED and game.stage._separation > 0.8,
-		"a deep pullback separates the figures in the playable scene")
+		"a fast late gamepad pullback separates the figures in the playable scene")
 	await _tap_joy(JOY_BUTTON_B)
 	_check(game.encounter.phase == Encounter.Phase.REJOIN_INVITATION, "B/Circle sends the invitation after disengagement")
 	await _frames(86)
@@ -447,8 +460,11 @@ func _test_rejoin_controls() -> void:
 	_check(report["actions"].get("rejoin_invitation", 0) == 2 and summary["disengagements"] == 2
 		and summary["rejoin_agreements"] == 2 and summary["disengaged_s"] > 2.0,
 		"the playable reports count disengagements, invitations, agreements and time apart")
-	_check(slips.size() == 2 and slips[0]["cause"] == "withdrawal" and slips[0]["depth"] <= Encounter.WITHDRAWAL_DEPTH,
-		"a disengagement event records the pose before motion resets")
+	_check(slips.size() == 2 and slips[0]["cause"] == "withdrawal" and slips[0]["depth"] <= Encounter.SLIP_DEPTH_LIMIT
+		and slips[0]["outward_speed"] >= Encounter.SLIP_MIN_OUTWARD_SPEED and slips[0]["arousal"] >= Encounter.SLIP_MIN_AROUSAL,
+		"the report records the full trigger before motion resets")
+	game.show_title()
+	await _frames(6)
 	game.queue_free()
 	await process_frame
 
@@ -545,6 +561,16 @@ func _test_title_and_rig() -> void:
 		"Llem’s selected abdomen faces forward when he lies face down")
 
 	game.set_physics_process(false)
+	var penis := game.stage.llem._penis
+	var initial_attachment := penis.position - penis.basis.y * 0.5
+	for frame in 25:
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2(0.44, -0.62), Vector2(0.42, 0.43))
+	var attachment := penis.position - penis.basis.y * 0.5
+	_check(penis.material_override == game.stage.llem._skin and penis.is_visible_in_tree()
+		and attachment.is_equal_approx(game.stage.llem.torso.transform * Figure.PENIS_ATTACHMENT),
+		"Llem’s anatomy follows the moving pelvis and uses his skin material")
+	_check(attachment.distance_to(initial_attachment) > 0.05 and is_equal_approx(penis.basis.y.length(), Figure.PENIS_LENGTH),
+		"the anatomy moves with the rig at a fixed proportion")
 	_test_aia_touch(game)
 	game.restart()
 	for hand in 2:
@@ -659,9 +685,9 @@ func _joy_axis(axis: JoyAxis, value: float) -> void:
 
 
 func _tick(encounter: Encounter, seconds: float, pace: float = 0.0, depth: float = 0.5,
-		angle: float = 0.0, pressure: Vector2 = Vector2.ZERO, shift: Vector2 = Vector2.ZERO) -> void:
+		angle: float = 0.0, pressure: Vector2 = Vector2.ZERO, outward_speed: float = 0.0) -> void:
 	for frame in ceili(seconds / DT):
-		encounter.advance(DT, pace, depth, angle, pressure, false, shift)
+		encounter.advance(DT, pace, depth, angle, pressure, false, outward_speed)
 
 
 func _check(passed: bool, message: String) -> void:

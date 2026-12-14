@@ -6,6 +6,7 @@ const Stage := preload("res://game/stage.gd")
 const Hud := preload("res://game/hud.gd")
 const Title := preload("res://game/title.gd")
 const EncounterReport := preload("res://game/encounter_report.gd")
+const Voiceover := preload("res://game/voiceover.gd")
 const PEAK_BREATH := preload("res://assets/aia-breath.wav")
 
 const RESTART_HOLD := 0.80
@@ -18,6 +19,7 @@ var stage := Stage.new()
 var hud := Hud.new()
 var title := Title.new()
 
+var _voiceover := Voiceover.new()
 var _climax_audio := AudioStreamPlayer.new()
 var _played_climax_at := -INF
 var _pad := -1
@@ -40,7 +42,9 @@ func _ready() -> void:
 	overlay.add_child(title)
 	title.start_requested.connect(begin)
 	hud.title_requested.connect(show_title)
-	_climax_audio.stream = PEAK_BREATH
+	add_child(_voiceover)
+	var release := Voiceover.clip("aia_release")
+	_climax_audio.stream = release if release != null else PEAK_BREATH
 	_climax_audio.volume_db = -6.0
 	add_child(_climax_audio)
 	Input.joy_connection_changed.connect(_joy_changed)
@@ -121,8 +125,7 @@ func step(delta: float, left: Vector2, right: Vector2, left_keys: Vector2 = Vect
 	var motion_input := motion.has_input
 	_grip.x = move_toward(_grip.x, pressure.x, delta * 3.6)
 	_grip.y = move_toward(_grip.y, pressure.y, delta * 3.6)
-	var local := motion.local_offset()
-	encounter.advance(delta, movement_pace, motion.depth(), motion.yaw, _grip, motion_input, Vector2(local.x, local.y))
+	encounter.advance(delta, movement_pace, motion.depth(), motion.yaw, _grip, motion_input, motion.outward_speed())
 	var active := encounter.phase == Encounter.Phase.ACTIVE
 	if was_rejoining and active:
 		motion.align_to(encounter.preferred_depth(), encounter.preferred_yaw())
@@ -157,6 +160,7 @@ func show_title() -> void:
 	_save_report("returned_to_title")
 	stage.hide()
 	hud.hide()
+	_voiceover.clear_voice()
 	_climax_audio.stop()
 	_stop_rumble()
 	title.open()
@@ -171,6 +175,9 @@ func restart() -> void:
 	_grip = Vector2.ZERO
 	_keyboard_pressure = Vector2i.ZERO
 	stage.pose(0.0, motion, encounter, _grip)
+	_voiceover.reset()
+	if _focused:
+		_voiceover.present(encounter, false)
 	_climax_audio.stop()
 	_played_climax_at = -INF
 	_stop_rumble()
@@ -178,6 +185,8 @@ func restart() -> void:
 
 
 func _exit_tree() -> void:
+	_voiceover.clear_voice()
+	_climax_audio.stop()
 	_save_report("closed")
 
 
@@ -199,6 +208,7 @@ func _notification(what: int) -> void:
 		_focused = false
 		motion.prime_sticks()
 		_hold = 0.0
+		_voiceover.clear_voice()
 		_climax_audio.stop()
 		_stop_rumble()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
@@ -260,6 +270,8 @@ func _update_audio(active: bool) -> void:
 			_climax_audio.play()
 	if not active and _climax_audio.playing:
 		_climax_audio.stop()
+	if _focused:
+		_voiceover.present(encounter, _climax_audio.playing)
 
 
 func _update_rumble(delta: float) -> void:

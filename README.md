@@ -28,7 +28,7 @@ Each hand cycles through a brace near the shoulder, a wider brace, and an offere
 
 The consent card establishes that Aia and Llem have agreed to the encounter and to kissing. After you move, about four seconds of still sticks pauses contact. The opening gives you eight seconds to get oriented. Aia also asks for a breath around 14 seconds. Use A / Cross or Space to invite her to continue after a pause and wait for her answer. Y / Triangle starts the kiss animation during active contact. The distinct breath cue can play when the pace, depth, angle, and placement suit Aia after resuming.
 
-If Llem pulls too far back or moves well off axis, he slips out and movement pauses. Press B / Circle or J to ask to rejoin. After Aia agrees, Llem moves back into alignment and the sticks regain control. Aia can also ask to go a little faster or acknowledge a correction with “That feels better.”
+A fast pullback at the outer end of travel can make Llem slip out when he’s close to climax. Press B / Circle or J to ask to rejoin. After Aia agrees, Llem moves back into alignment and the sticks regain control. Aia can also ask to go a little faster or acknowledge a correction with “That feels better.”
 
 The prototype saves local JSON reports in `user://encounter_reports/` when a run ends, restarts, or closes. On Windows this is `%APPDATA%\Godot\app_userdata\Sex degrees of freedom\encounter_reports`. See [TUNING.md](TUNING.md) for the movement parameters and report definitions.
 
@@ -45,6 +45,10 @@ godot --headless --path . --script tests/gameplay.gd
 ```
 
 The Windows Desktop export preset uses the matching Godot Windows x64 release template.
+
+## Voice clips
+
+Aia’s and Llem’s English dialogue and breathing clips were generated with Gemini 3.8 Flash TTS using Sulafat and Algieba. Godot loads the bundled WAVs from `assets/voices/` and plays them locally. The caption-to-file mapping is in `game/voiceover.gd`. The `aia_release.wav` clip plays with Aia’s breathing cue, with the original breath asset as a fallback.
 
 ## Licenses
 

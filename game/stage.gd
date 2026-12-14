@@ -79,7 +79,7 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2) -> 
 	aia.pose_body(woman_hips, woman_shoulders, woman_head, gaze, Vector3.FORWARD,
 		Vector3.RIGHT, blink - maxf(climax, kiss) * 0.68)
 
-	var man_hips := Vector3(0.0, 1.023 + eased * 0.27, 0.36 + eased * 0.24) + _pose_offset
+	var man_hips := Vector3(0.0, 1.051 + eased * 0.27, 0.36 + eased * 0.24) + _pose_offset
 	var man_shoulders := Vector3(0.0, 1.446 + breath + eased * 0.25, -0.55 + eased * 0.44)
 	man_shoulders = (man_shoulders - man_hips).rotated(Vector3.UP, _pose_yaw) + man_hips
 	man_shoulders += _pose_offset * 0.55
@@ -92,6 +92,8 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2) -> 
 	var man_right := Vector3.RIGHT.rotated(Vector3.UP, _pose_yaw)
 	llem.pose_body(man_hips, man_shoulders, man_head, man_gaze, Vector3.FORWARD,
 		man_right, 1.0 - kiss * 0.70, true)
+	var pelvis_contact := aia.torso.transform * Vector3(0.0, -0.51, 0.70)
+	llem.pose_penis(pelvis_contact, eased)
 
 	for index in 2:
 		var side := -1.0 if index == 0 else 1.0

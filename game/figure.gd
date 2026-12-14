@@ -7,6 +7,9 @@ const AIA_UPPER_ARM := 0.332
 const AIA_FOREARM := 0.285
 const LLEM_UPPER_ARM := 0.430
 const LLEM_FOREARM := 0.385
+const PENIS_LENGTH := 0.166
+const PENIS_RADIUS := 0.022
+const PENIS_ATTACHMENT := Vector3(0.0, -0.47, 0.65)
 const LIMB_PROFILE: Array[Vector3] = [
 	Vector3(-0.57, 0.10, 0.10), Vector3(-0.48, 0.81, 0.82), Vector3(-0.30, 1.0, 0.97),
 	Vector3(0.10, 0.90, 0.92), Vector3(0.40, 0.70, 0.71), Vector3(0.50, 0.54, 0.55),
@@ -28,6 +31,12 @@ const BREAST_PROFILE: Array[Vector3] = [
 	Vector3(0.20, 0.97, 0.92), Vector3(0.60, 0.74, 0.66),
 	Vector3(0.87, 0.43, 0.36), Vector3(1.0, 0.025, 0.030)
 ]
+const PENIS_PROFILE: Array[Vector3] = [
+	Vector3(-0.50, 0.80, 0.80), Vector3(-0.32, 1.0, 0.97),
+	Vector3(0.09, 0.90, 0.91), Vector3(0.24, 0.79, 0.81),
+	Vector3(0.31, 0.99, 0.96), Vector3(0.41, 0.87, 0.82),
+	Vector3(0.48, 0.45, 0.44), Vector3(0.50, 0.04, 0.04)
+]
 
 static var _aia_torso_mesh: ArrayMesh
 static var _breast_mesh: ArrayMesh
@@ -43,6 +52,7 @@ var _lid: StandardMaterial3D
 var _lips: StandardMaterial3D
 var _limb_mesh: ArrayMesh
 var _breasts: Array[MeshInstance3D] = []
+var _penis: MeshInstance3D
 var _upper_arms: Array[MeshInstance3D] = []
 var _forearms: Array[MeshInstance3D] = []
 var _shoulders: Array[MeshInstance3D] = []
@@ -70,7 +80,9 @@ func build(is_upper: bool, appearance: Appearance) -> void:
 	_limb_mesh = Shapes.profile(LIMB_PROFILE)
 	var body_mesh := _llem_body_mesh(appearance.weight) if is_upper else _aia_body_mesh()
 	torso = Shapes.solid(self, body_mesh, _skin)
-	if not is_upper:
+	if is_upper:
+		_penis = Shapes.solid(self, Shapes.profile(PENIS_PROFILE), _skin)
+	else:
 		if _breast_mesh == null:
 			_breast_mesh = Shapes.profile(BREAST_PROFILE, 5, 44)
 		for index in 2:
@@ -154,6 +166,17 @@ func pose_body(hips: Vector3, shoulders: Vector3, skull: Vector3, gaze: Vector3,
 		_eyes[index].visible = eye_open > 0.57
 		_irises[index].visible = _eyes[index].visible
 		_lids[index].visible = eye_open <= 0.57
+
+
+func pose_penis(contact: Vector3, separation: float) -> void:
+	var attachment := torso.transform * PENIS_ATTACHMENT
+	var pelvis_front := torso.basis.z.normalized()
+	var reach := contact - attachment
+	var tangent := reach.slide(pelvis_front).limit_length(0.15)
+	var toward_partner := (pelvis_front * maxf(reach.dot(pelvis_front), 0.075) + tangent).normalized()
+	var direction := toward_partner.slerp(pelvis_front, separation)
+	Shapes.between(_penis, attachment, attachment + direction * PENIS_LENGTH,
+		PENIS_RADIUS, PENIS_RADIUS, torso.basis.x.normalized())
 
 
 func pose_arm(index: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3,

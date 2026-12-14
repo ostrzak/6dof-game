@@ -192,7 +192,7 @@ func _record_phase(encounter: Encounter, motion: Motion) -> void:
 		_last_disengagement_at = encounter.age
 		var local := motion.local_offset()
 		_events.append({"type": "disengaged", "time_s": age,
-			"cause": str(Encounter.ContactLoss.keys()[encounter.contact_loss]).to_lower(),
+			"cause": "withdrawal", "outward_speed": _number(motion.outward_speed()), "arousal": _number(encounter.arousal),
 			"depth": _number(motion.depth()), "yaw_rad": _number(motion.yaw),
 			"lateral": _number(local.x), "lift": _number(local.y)})
 	elif encounter.phase == Encounter.Phase.ACTIVE:
