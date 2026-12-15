@@ -25,7 +25,7 @@ The right stick sets angular rates with a 15% deadzone. Yaw changes at up to 48�
 - Aia can ask for a change after the first 13 seconds of movement and every 83 moving seconds thereafter, once the rhythm has settled. With rhythm at or above 0.32 she asks for 15% less speed. Otherwise she asks for 17% more. These requests last up to 17 seconds and never modify the controls.
 - Depth advice starts above +0.16 or below −0.19 from target. Turn advice starts above 0.21 rad (12°) of yaw error. Aia can ask to slow down above 0.72 rhythm or speed up after 1.35 seconds with pace above 0.04 and below 0.12. She can volunteer guidance after about 1.28 seconds of strain. Recurring misses can also prompt advice after a long quiet stretch. Repeated reminders generally wait at least 14 seconds.
 - A correction requires 0.75 seconds continuously in the requested range. Both position axes must settle before a spoken alignment confirmation. A sustained miss of 1.2 seconds can also lead to this confirmation, with a 6.5-second cooldown. Feedback can resolve while Aia is speaking. A later line acknowledges the adjustment if it still fits.
-- Stillness keeps the scene active. Aia can make one quiet remark after six seconds of stillness following movement. There is no timed break.
+- Stillness keeps the scene active. There is no timed break.
 
 ## Rumble and loss of contact
 

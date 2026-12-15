@@ -6,7 +6,7 @@ The scene clock runs for **5 minutes 24 seconds** from the start of intercourse,
 
 ## Play on Windows
 
-Extract the Windows x64 ZIP and run **Sex degrees of freedom.exe**. Keep **Sex degrees of freedom.pck** in the same folder. Use the D-pad and A / Cross, the arrow keys and Enter, or the mouse on the title screen.
+Extract the Windows x64 ZIP and run **Sex degrees of freedom.exe**. Build 0.4 embeds its game data in the executable. Use the D-pad and A / Cross, the arrow keys and Enter, or the mouse on the title screen.
 
 Choose **Appearance** to set Aia’s and Llem’s skin tone, hairstyle, hair colour, and weight in two columns. Weight scales their body proportions together. Aia’s separate breast shapes also scale with weight, and Llem’s two heavier presets add abdominal fullness. **Controls** explains the stick motion and all inputs, and **Useful links** opens consent and anatomy resources. Use **Back**, B / Circle, or Esc to return to the menu. Choose **Start scene** when ready. The lesson card can take you back to the menu, and your appearance choices stay set while the game is open.
 
@@ -22,6 +22,10 @@ Choose **Appearance** to set Aia’s and Llem’s skin tone, hairstyle, hair col
 | Cycle Llem’s right hand | LB / L1 | C |
 | Squeeze with that hand | LT / L2 | Tap Q |
 | Start the scene over | Hold Menu / Options | R |
+
+### Controller check
+
+On the Controls screen, move one input at a time and watch the live values. Both triggers should read 0 at rest and 1 when pressed fully. If the layout differs, release everything, select **Map controller**, then follow the six prompts. Move each axis fully and release it before the next prompt. Mapping applies to the selected controller for this session. A second controller’s analog input cannot take over in the middle of gameplay.
 
 ### Try the first minute
 

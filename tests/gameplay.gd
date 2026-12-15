@@ -24,6 +24,7 @@ func _run() -> void:
 	_test_conversation()
 	await _test_pose_feedback()
 	_test_motion()
+	_test_mapping()
 	_test_steering_stability()
 	_test_continuous_control()
 	_test_feedback()
@@ -109,6 +110,19 @@ func _test_pose_feedback() -> void:
 	game.show_title()
 	game.queue_free()
 	await process_frame
+
+
+func _test_mapping() -> void:
+	var pad := Main.Controller.new()
+	var rest := PackedFloat32Array([0,0,-1,0,0,-1])
+	pad.calibrate(rest)
+	for idx in [0,1,3,4,5,2]:
+		var move := rest.duplicate()
+		move[idx] = -1 if idx == 4 else 1
+		pad.update(move)
+		pad.update(rest)
+	_check(pad.message == "" and Array(pad.read(rest)).all(func(value): return is_zero_approx(value)), "signed triggers rest at zero")
+	_check(pad.read(PackedFloat32Array([0,0,0.5,0.25,-0.5,-0.5])) == PackedFloat32Array([0,0,0.25,0.5,0.25,0.75]), "mapped axes and both triggers stay independent")
 
 
 func _test_motion() -> void:
@@ -456,6 +470,13 @@ func _test_controls() -> void:
 	_joy_axis(JOY_AXIS_RIGHT_X, 0.0)
 	_joy_axis(JOY_AXIS_RIGHT_Y, 0.0)
 	var held := Vector2(game.motion.yaw, game.motion.inclination)
+	var stray := InputEventJoypadMotion.new()
+	stray.device = 1
+	stray.axis = JOY_AXIS_TRIGGER_LEFT
+	stray.axis_value = 0.8
+	Input.parse_input_event(stray)
+	await _frames(2)
+	_check(game._pad == 0 and absf(game.motion.thrust - 0.5) < 0.01, "another pad cannot steal the trigger")
 	_joy_button(JOY_BUTTON_A, true)
 	await _frames(3)
 	_joy_button(JOY_BUTTON_A, false)

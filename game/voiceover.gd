@@ -23,7 +23,7 @@ func _ready() -> void:
 func reset() -> void:
 	clear_voice()
 	_revision = -1
-	_next_breath_at = randf_range(4.5, 6.5)
+	_next_breath_at = 2.55
 	_last_breath = ""
 	_last_response = -INF
 	_last_age = 0.0
@@ -51,7 +51,7 @@ func present(encounter: Encounter, peak_playing: bool) -> void:
 			volume_db = -3.2 if who == Encounter.Speaker.AIA else -4.7
 			pitch_scale = 1.0
 			play()
-		_next_breath_at = maxf(_next_breath_at, encounter.speech_until + randf_range(1.0, 2.4))
+		_next_breath_at = maxf(_next_breath_at, encounter.speech_until + randf_range(0.28, 0.50))
 	if peak_playing or encounter.peak_active():
 		_next_breath_at = encounter.age + 1.8
 		if playing:
@@ -59,7 +59,7 @@ func present(encounter: Encounter, peak_playing: bool) -> void:
 		return
 	if _playing_breath and (not active or encounter.tension > 0.55):
 		clear_voice()
-	if not playing and active and encounter.age >= _next_breath_at and not encounter.waiting_to_speak():
+	if not playing and active and encounter.age >= _next_breath_at and encounter._can_talk(0.25):
 		_try_breath(encounter)
 	var opening := 0.0
 	var breathing := 0.0
@@ -77,14 +77,17 @@ func present(encounter: Encounter, peak_playing: bool) -> void:
 
 
 func _try_breath(encounter: Encounter) -> void:
-	if encounter.tension > 0.25 or encounter.age < encounter.speech_until + 0.65 or encounter.kiss_weight() > 0.0:
+	if encounter.tension > 0.25 or encounter.age < encounter.speech_until + 0.25 or encounter.kiss_weight() > 0.0:
 		return
 	var happy := encounter.warmth > 0.62 and encounter.relaxed
 	var reaction := encounter.age - encounter.positive_at < 5.2 and _last_response != encounter.positive_at
-	if not happy and not reaction:
+	var first := _last_breath.is_empty()
+	if not first and not happy and not reaction:
 		return
 	var filename: String
-	if reaction and randf() < 0.42:
+	if first:
+		filename = "aia_sigh"
+	elif reaction and randf() < 0.42:
 		var playful := encounter.line in ["You make me smile.", "I love that kiss.", "That was sweet.", "Me too."]
 		var cues := ["aia_laugh", "aia_chuckle", "llem_smiling"] if playful else ["aia_hum", "aia_soft_yes"]
 		cues.erase(_last_breath)
@@ -95,7 +98,7 @@ func _try_breath(encounter: Encounter) -> void:
 		filename = options.pick_random()
 	_last_response = encounter.positive_at
 	_last_breath = filename
-	_next_breath_at = encounter.age + randf_range(5.2, 8.5) - encounter.pace * 1.4
+	_next_breath_at = encounter.age + randf_range(3.2, 5.3) - encounter.pace * 0.7
 	who = Encounter.Speaker.LLEM if filename.begins_with("llem_") else Encounter.Speaker.AIA
 	stream = Speech.clip(filename)
 	if stream != null:

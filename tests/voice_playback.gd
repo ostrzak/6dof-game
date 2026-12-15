@@ -37,6 +37,8 @@ func _run() -> void:
 		if frame == 22:
 			_check(game.encounter.check_in(), "a check-in is accepted during the first line")
 			_check(not game.encounter.affirm(), "a second press cannot overwrite a pending question")
+		if frame == 380:
+			_check(voice._last_breath == "aia_sigh", "first free gap has an early sigh")
 		if frame == 515:
 			_check(game.encounter.affirm(), "kind words start a second exchange")
 		var stroke := 0.43 * sin(TAU * DT * frame * 0.84)

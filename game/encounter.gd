@@ -9,7 +9,6 @@ enum Prompt { NONE, CHECK_IN, AFFIRM, REJOIN }
 enum Advice { NONE, PACE, DEPTH, YAW, RIGHT_GENTLER, RIGHT_FIRMER, FASTER }
 
 const LENGTH := 324.0
-const STAY_STILL_AFTER := 6.0
 const RHYTHM_REQUEST_AFTER := 13.0
 const RHYTHM_REQUEST_INTERVAL := 83.0
 const RHYTHM_REQUEST_WINDOW := 17.0
@@ -83,7 +82,7 @@ var hands: Array[Hand] = [Hand.HEAD, Hand.PALM]
 var joined: Array[bool] = [false, true]
 var withdrawn := false
 
-var _reaction_due := 2.0
+var _reaction_due := 5.0
 var _good_run := 0.0
 var _kiss_reply := INF
 var _last_kiss_reply := -INF
@@ -103,7 +102,6 @@ var _reply_kind := ""
 var _reply_at := INF
 var _prompt := Prompt.NONE
 var _comfortable_motion := 0.0
-var _spoken_idle := false
 var _gesture_until := -INF
 var _climax_interrupted := false
 var _kiss_at := -INF
@@ -291,11 +289,6 @@ func _update_active(delta: float, movement_pace: float, grip: Vector2, has_motio
 		_idle = 0.0
 	else:
 		_idle += delta
-	if (_idle >= STAY_STILL_AFTER and _moving_time > 1.0 and not _spoken_idle
-			and _can_talk(2.0) and request == Advice.NONE and tension < 0.3):
-		_spoken_idle = true
-		_say(Speaker.AIA, _pick(["We can stay like this.", "It’s nice just being close like this."]))
-
 	# Average measured speed over a reversal. Direction changes should not
 	# read as repeated stops, nor should a single fast frame prompt a request.
 	pace = lerpf(pace, movement_pace, 1.0 - exp(-delta / PACE_TIME))

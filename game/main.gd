@@ -1,5 +1,6 @@
 extends Node
 
+const Controller := preload("res://game/controller.gd")
 const Encounter := preload("res://game/encounter.gd")
 const Motion := preload("res://game/motion.gd")
 const Stage := preload("res://game/stage.gd")
@@ -24,6 +25,7 @@ var _voiceover := Voiceover.new()
 var _climax_audio := AudioStreamPlayer.new()
 var _played_climax_at := -INF
 var _pad := -1
+var _controller := Controller.new()
 var _hold := 0.0
 var _restart_latched := false
 var _rumble_in := 0.0
@@ -63,14 +65,16 @@ func _input(event: InputEvent) -> void:
 		hud.pad = false
 	elif event is InputEventJoypadMotion:
 		var is_stick: bool = event.axis <= JOY_AXIS_RIGHT_Y
-		if absf(event.axis_value) > Motion.DEADZONE and (is_stick or event.axis_value > 0.0):
+		if not title.mapping and (_pad < 0 or _pad == event.device or title.visible) and absf(event.axis_value) > Motion.DEADZONE and (is_stick or event.axis_value > 0.0):
 			_set_pad(event.device)
-	elif event is InputEventJoypadButton and event.pressed:
+	elif event is InputEventJoypadButton and event.pressed and not title.mapping:
 		_set_pad(event.device)
 
 
 func _physics_process(delta: float) -> void:
 	if title.visible:
+		if title.page == Title.Page.CONTROLS:
+			title.show_axes(_controller)
 		return
 	if _starting:
 		_starting = false
@@ -85,7 +89,8 @@ func _physics_process(delta: float) -> void:
 		restart()
 		return
 
-	var trigger := _trigger(JOY_AXIS_TRIGGER_RIGHT)
+	var axes := _controller.read(_controller.sample())
+	var trigger := axes[JOY_AXIS_TRIGGER_RIGHT]
 	_keyboard_thrust = move_toward(_keyboard_thrust, Input.get_action_strength("thrust"), delta * 2.4)
 	trigger = maxf(trigger, _keyboard_thrust)
 	if encounter.ready:
@@ -111,11 +116,13 @@ func _physics_process(delta: float) -> void:
 			encounter.cycle_hand(1)
 			_record_action("move_right_hand")
 
-	var left := _read_stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
-	var right := _read_stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
+	var left := Vector2(axes[JOY_AXIS_LEFT_X], axes[JOY_AXIS_LEFT_Y])
+	var right := Vector2(axes[JOY_AXIS_RIGHT_X], axes[JOY_AXIS_RIGHT_Y])
 	var plane := Input.get_vector("shift_left", "shift_right", "shift_forward", "shift_back")
 	var angles := Input.get_vector("turn_left", "turn_right", "lift", "lower")
-	var pressure := _trigger(JOY_AXIS_TRIGGER_LEFT)
+	var pressure := axes[JOY_AXIS_TRIGGER_LEFT]
+	if pressure < 0.04:
+		pressure = 0.0
 	if pressure > 0.0:
 		_keyboard_pressure = 0
 	elif Input.is_action_just_pressed("squeeze"):
@@ -181,7 +188,7 @@ func restart() -> void:
 	_save_report("restarted")
 	encounter = Encounter.new()
 	encounter.ready = true
-	_trigger_ready = _trigger(JOY_AXIS_TRIGGER_RIGHT) < 0.08 and not Input.is_action_pressed("thrust")
+	_trigger_ready = _controller.read(_controller.sample())[JOY_AXIS_TRIGGER_RIGHT] < 0.08 and not Input.is_action_pressed("thrust")
 	_keyboard_thrust = 0.0
 	_report = EncounterReport.new()
 	motion.reset()
@@ -240,19 +247,6 @@ func _restart_requested(delta: float) -> bool:
 	return Input.is_action_just_pressed("restart_scene")
 
 
-func _read_stick(x: JoyAxis, y: JoyAxis) -> Vector2:
-	if _pad < 0:
-		return Vector2.ZERO
-	return Vector2(Input.get_joy_axis(_pad, x), Input.get_joy_axis(_pad, y))
-
-
-func _trigger(axis: JoyAxis) -> float:
-	if _pad < 0:
-		return 0.0
-	var value := Input.get_joy_axis(_pad, axis)
-	return clampf(value, 0.0, 1.0) if value > 0.04 else 0.0
-
-
 func _joy_changed(device: int, connected: bool) -> void:
 	if connected and _pad < 0:
 		_set_pad(device)
@@ -266,6 +260,9 @@ func _set_pad(device: int) -> void:
 	if _pad != device:
 		_stop_rumble()
 		_pad = device
+		_controller = Controller.new()
+		_controller.device = device
+		title.mapping = false
 		var device_name := Input.get_joy_name(device).to_lower() if device >= 0 else ""
 		hud.playstation = "playstation" in device_name or "dualshock" in device_name or "dualsense" in device_name or "ps4" in device_name or "ps5" in device_name
 		_hold = 0.0

@@ -1,5 +1,7 @@
 extends Control
 
+const Controller := preload("res://game/controller.gd")
+
 signal start_requested
 
 const Appearance := preload("res://game/appearance.gd")
@@ -31,6 +33,9 @@ enum Page { MENU, APPEARANCE, CONTROLS, LINKS, CONSENT }
 enum Field { SKIN, STYLE, COLOR, WEIGHT }
 
 var appearances: Array[Appearance] = [Appearance.new(false), Appearance.new(true)]
+var mapping := false
+var _axes_label: Label
+var _map_button: Button
 var page := Page.MENU
 
 var _layout := Control.new()
@@ -121,6 +126,7 @@ func _build_menu() -> void:
 	_entry_focus.append(start)
 	_label(panel, "D-pad or arrows to move  ·  A or Enter to select",
 		Rect2(78, 642, 440, 30), 14, MenuStyle.MUTED)
+	_label(panel, "Controller build  ·  0.4", Rect2(78, 673, 440, 24), 13, MenuStyle.MUTED)
 
 
 func _build_appearance() -> void:
@@ -182,8 +188,31 @@ func _build_controls() -> void:
 		_label(panel, row[0], Rect2(95, y, 493, 30), 17, MenuStyle.INK)
 		_label(panel, row[1], Rect2(607, y, 320, 30), 17, MenuStyle.INK)
 		_label(panel, row[2], Rect2(958, y, 230, 30), 17, MenuStyle.INK)
-	var tip := "Llem supports Aia’s head with his left hand. Keep the left stick near centre to avoid slipping out."
-	_label(panel, tip, Rect2(72, 617, 1080, 36), 17, MenuStyle.MUTED)
+	_map_button = _button(panel, "Map controller", Rect2(66, 631, 200, 44))
+	_map_button.pressed.connect(func(): mapping = not mapping)
+	_wire_vertical([back, _map_button])
+	_axes_label = _label(panel, "", Rect2(285, 618, 930, 68), 16, MenuStyle.ACCENT, BOLD, true)
+
+
+func show_axes(controller: Controller) -> void:
+	var raw := controller.sample()
+	if controller.device < 0:
+		mapping = false
+		_axes_label.text = "No controller detected"
+		_map_button.text = "Map controller"
+		return
+	if mapping:
+		if _map_button.text != "Cancel":
+			controller.calibrate(raw)
+		controller.update(raw)
+		mapping = not controller.message.is_empty()
+	_map_button.text = "Cancel" if mapping else "Map controller"
+	if mapping:
+		_axes_label.text = "Move one control fully, then release it.    " + controller.message
+		return
+	var a := controller.read(raw)
+	_axes_label.text = "%s    ·    Release all controls before mapping.\nLeft  %+.2f  %+.2f       Right  %+.2f  %+.2f       LT  %.2f       RT  %.2f" % [
+		Input.get_joy_name(controller.device).left(32), a[0], a[1], a[2], a[3], a[4], a[5]]
 
 
 func _build_links() -> void:
@@ -242,6 +271,8 @@ func _header(parent: Control, heading: String) -> Button:
 
 
 func _show_page(next: Page, start_focused: bool = false) -> void:
+	mapping = false
+	_map_button.text = "Map controller"
 	var previous := page
 	page = next
 	for index in _pages.size():
