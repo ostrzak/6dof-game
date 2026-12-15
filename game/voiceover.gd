@@ -1,114 +1,105 @@
 extends AudioStreamPlayer
 
 const Encounter := preload("res://game/encounter.gd")
-const DIRECTORY := "res://assets/voices/"
-const FIRST_BREATH_AT := 20.0
-const BREATH_FILES := ["aia_quiet_breath", "llem_exhale", "aia_sigh"]
-const DIALOGUE := {
-	"I’m ready. Let’s start gently.": "aia_start",
-	"Could we pause for a breath?": "aia_pause",
-	"Could we take another breath?": "aia_another_breath",
-	"We can rest here for a moment.": "aia_rest",
-	"We can stay like this.": "aia_stay",
-	"I’d like another moment.": "aia_another_moment",
-	"Yes. Let’s go a little slower.": "aia_resume_slow",
-	"Yes. Let’s go gently.": "aia_resume_gently",
-	"Let’s stop here.": "aia_stop",
-	"You slipped out. Let’s line up again.": "aia_line_up",
-	"A gentler pace would feel better.": "aia_slower",
-	"A little faster would feel good.": "aia_faster",
-	"That pace feels good to me.": "aia_pace_good",
-	"Could you keep it a little shallower?": "aia_shallower",
-	"A little deeper would feel good.": "aia_deeper",
-	"Could you turn a little to your right?": "aia_right",
-	"Could you turn a little to your left?": "aia_left",
-	"I’m comfortable here. Take your time.": "aia_comfortable",
-	"That feels better.": "aia_better",
-	"Could you brace a little wider on your right?": "aia_wider",
-	"That gives my shoulder more room. Thanks.": "aia_more_room",
-	"Yes. I’d like that.": "aia_accept_hand",
-	"I’d rather keep my hand here.": "aia_decline_hand",
-	"That hold feels good.": "aia_hold_good",
-	"Softer with your left hand, please.": "aia_softer_left",
-	"Softer with your right hand, please.": "aia_softer_right",
-	"A little firmer with your left hand, please.": "aia_firmer_left",
-	"A little firmer with your right hand, please.": "aia_firmer_right",
-	"Right there. Give me a second.": "aia_give_second",
-	"Give me a second. I’m breathing.": "aia_breathing",
-	"I like hearing that.": "aia_like_hearing",
-	"Thank you for giving me space.": "aia_space",
-	"How does this feel?": "llem_check",
-	"Would you like to continue?": "llem_continue",
-	"Would you like to try again?": "llem_try_again",
-	"I like being close to you.": "llem_close",
-	"Take your time. I’m here.": "llem_time",
-	"Would you like to hold my hand?": "llem_offer_hand",
-}
+const Speech := preload("res://game/speech.gd")
+const AIA_BREATHS := ["aia_quiet_breath", "aia_exhale", "aia_inhale", "aia_sigh", "aia_ah", "aia_quick"]
+const LLEM_BREATHS := ["llem_exhale", "llem_breath", "llem_quiet"]
 
-var _breaths: Array[AudioStream] = []
-var _queued: AudioStream
-var _phase := Encounter.Phase.ACTIVE
+var mouth := 0.0
+var breath := 0.0
+var who := Encounter.Speaker.AIA
 var _revision := -1
-var _breath_index := 0
-var _next_breath_at := FIRST_BREATH_AT
+var _next_breath_at := 0.0
+var _last_breath := ""
+var _last_response := -INF
 var _playing_breath := false
+var _last_age := 0.0
 
 
 func _ready() -> void:
-	for filename in BREATH_FILES:
-		var breath := clip(filename)
-		if breath != null:
-			_breaths.append(breath)
-
-
-static func clip(filename: String) -> AudioStream:
-	if filename.is_empty():
-		return null
-	var path := DIRECTORY + filename + ".wav"
-	return load(path) as AudioStream if ResourceLoader.exists(path) else null
+	Speech.warm_up()
 
 
 func reset() -> void:
 	clear_voice()
-	_phase = Encounter.Phase.ACTIVE
 	_revision = -1
-	_breath_index = 0
-	_next_breath_at = FIRST_BREATH_AT
+	_next_breath_at = randf_range(4.5, 6.5)
+	_last_breath = ""
+	_last_response = -INF
+	_last_age = 0.0
 
 
 func clear_voice() -> void:
 	stop()
-	_queued = null
+	mouth = 0.0
+	breath = 0.0
 	_playing_breath = false
 
 
 func present(encounter: Encounter, peak_playing: bool) -> void:
+	var dt := maxf(encounter.age - _last_age, 0.0)
+	_last_age = encounter.age
 	var active := encounter.phase == Encounter.Phase.ACTIVE
-	var interrupt := encounter.phase != _phase and encounter.phase in [
-		Encounter.Phase.REST, Encounter.Phase.DISENGAGED, Encounter.Phase.COMPLETE,
-	]
-	_phase = encounter.phase
 	if encounter.dialogue_revision != _revision:
 		_revision = encounter.dialogue_revision
-		if interrupt or _playing_breath:
-			clear_voice()
-		_queued = clip(DIALOGUE.get(encounter.line, ""))
-	if peak_playing:
-		if _playing_breath:
+		# The encounter has already waited for the preceding recording. Urgent
+		# interruptions replace it immediately and cannot leave stale replies.
+		clear_voice()
+		who = encounter.speaker
+		stream = Speech.for_line(encounter.line, who == Encounter.Speaker.LLEM)
+		if stream != null:
+			volume_db = -3.2 if who == Encounter.Speaker.AIA else -4.7
+			pitch_scale = 1.0
+			play()
+		_next_breath_at = maxf(_next_breath_at, encounter.speech_until + randf_range(1.0, 2.4))
+	if peak_playing or encounter.peak_active():
+		_next_breath_at = encounter.age + 1.8
+		if playing:
 			clear_voice()
 		return
+	if _playing_breath and (not active or encounter.tension > 0.55):
+		clear_voice()
+	if not playing and active and encounter.age >= _next_breath_at and not encounter.waiting_to_speak():
+		_try_breath(encounter)
+	var opening := 0.0
+	var breathing := 0.0
 	if playing:
+		# Only one voice is mixed at a time. Follow the actual sound envelope
+		# (including gaps between syllables) rather than looping a talking pose.
+		var db := AudioServer.get_bus_peak_volume_left_db(0, 0)
+		opening = smoothstep(-39.0, -9.0, db)
+		if _playing_breath:
+			var progress := clampf(get_playback_position() / stream.get_length(), 0.0, 1.0)
+			breathing = sin(progress * PI)
+			opening *= 0.5
+	mouth = lerpf(mouth, opening, 1.0 - exp(-dt * 27.0))
+	breath = lerpf(breath, breathing, 1.0 - exp(-dt * 12.0))
+
+
+func _try_breath(encounter: Encounter) -> void:
+	if encounter.tension > 0.25 or encounter.age < encounter.speech_until + 0.65 or encounter.kiss_weight() > 0.0:
 		return
-	if _queued != null:
-		stream = _queued
-		_queued = null
-		_playing_breath = false
-		volume_db = -4.0
-		play()
-	elif active and not _breaths.is_empty() and encounter.age >= _next_breath_at and encounter.relaxed:
-		stream = _breaths[_breath_index]
-		_breath_index = (_breath_index + 1) % _breaths.size()
-		_next_breath_at = encounter.age + 22.0 + _breath_index * 2.0
+	var happy := encounter.warmth > 0.62 and encounter.relaxed
+	var reaction := encounter.age - encounter.positive_at < 5.2 and _last_response != encounter.positive_at
+	if not happy and not reaction:
+		return
+	var filename: String
+	if reaction and randf() < 0.42:
+		var playful := encounter.line in ["You make me smile.", "I love that kiss.", "That was sweet.", "Me too."]
+		var cues := ["aia_laugh", "aia_chuckle", "llem_smiling"] if playful else ["aia_hum", "aia_soft_yes"]
+		cues.erase(_last_breath)
+		filename = cues.pick_random()
+	else:
+		var options := LLEM_BREATHS.duplicate() if randf() < 0.22 else AIA_BREATHS.duplicate()
+		options.erase(_last_breath)
+		filename = options.pick_random()
+	_last_response = encounter.positive_at
+	_last_breath = filename
+	_next_breath_at = encounter.age + randf_range(5.2, 8.5) - encounter.pace * 1.4
+	who = Encounter.Speaker.LLEM if filename.begins_with("llem_") else Encounter.Speaker.AIA
+	stream = Speech.clip(filename)
+	if stream != null:
 		_playing_breath = true
-		volume_db = -12.0
+		pitch_scale = randf_range(0.975, 1.025)
+		volume_db = -3.0 if filename == "aia_quiet_breath" else (-8.0 if happy else -11.0)
 		play()

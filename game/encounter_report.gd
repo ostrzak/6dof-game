@@ -4,7 +4,7 @@ const Encounter := preload("res://game/encounter.gd")
 const Motion := preload("res://game/motion.gd")
 const OUTPUT_DIR := "user://encounter_reports"
 const SAMPLE_INTERVAL := 0.10
-const CORRECTION_HOLD := 0.75
+const CORRECTION_HOLD := Encounter.CORRECTION_HOLD
 const SAMPLE_COLUMNS := [
 	"time_s", "phase", "x", "y", "z", "yaw_rad", "depth", "pace",
 	"target_yaw_rad", "target_depth", "alignment_fit", "comfort", "relaxed",
@@ -19,10 +19,10 @@ var _next_sample := 0.0
 var _last_phase := Encounter.Phase.ACTIVE
 var _last_offset := Vector3.ZERO
 var _last_yaw := 0.0
+var _steering := Motion.Mode.TILT
 var _dialogue_revision := -1
 var _pending := Encounter.Advice.NONE
 var _issued_at := 0.0
-var _correction_time := 0.0
 var _requests := 0
 var _resolved := 0
 var _latency_total := 0.0
@@ -61,6 +61,7 @@ func record_action(action: String, encounter: Encounter) -> void:
 func record_step(delta: float, encounter: Encounter, motion: Motion, grip: Vector2, motion_input: bool) -> void:
 	if delta <= 0.0:
 		return
+	_steering = motion.mode
 	var active := encounter.phase == Encounter.Phase.ACTIVE
 	var paused := not active and encounter.phase != Encounter.Phase.COMPLETE
 	if active:
@@ -99,12 +100,8 @@ func record_step(delta: float, encounter: Encounter, motion: Motion, grip: Vecto
 			_finish_advice("disengaged", encounter.age)
 		elif not active:
 			_finish_advice("paused" if paused else "completed", encounter.age)
-		elif encounter.advice_followed(_pending, grip):
-			_correction_time += delta
-			if _correction_time >= CORRECTION_HOLD:
-				_finish_advice("resolved", encounter.age)
-		else:
-			_correction_time = 0.0
+		elif encounter.request == Encounter.Advice.NONE:
+			_finish_advice(encounter.request_outcome, encounter.age)
 
 	if encounter.age + 0.000001 >= _next_sample:
 		_next_sample = (floorf((encounter.age + 0.000001) / SAMPLE_INTERVAL) + 1.0) * SAMPLE_INTERVAL
@@ -149,6 +146,7 @@ func save(reason: String, elapsed: float) -> String:
 func snapshot(reason: String, elapsed: float) -> Dictionary:
 	return {
 		"schema_version": 2,
+		"steering": str(Motion.Mode.keys()[_steering]).to_lower(),
 		"end_reason": reason,
 		"elapsed_s": _number(elapsed),
 		"sample_columns": SAMPLE_COLUMNS,
@@ -196,9 +194,8 @@ func _record_phase(encounter: Encounter, motion: Motion) -> void:
 			"depth": _number(motion.depth()), "yaw_rad": _number(motion.yaw),
 			"lateral": _number(local.x), "lift": _number(local.y)})
 	elif encounter.phase == Encounter.Phase.ACTIVE:
-		if _last_phase in [Encounter.Phase.INVITATION, Encounter.Phase.REJOIN_INVITATION]:
-			_resume_agreements += 1
 		if _last_phase == Encounter.Phase.REJOIN_INVITATION:
+			_resume_agreements += 1
 			_rejoin_agreements += 1
 			_events.append({"type": "rejoined", "time_s": age,
 				"latency_s": _number(encounter.age - _last_disengagement_at)})
@@ -214,6 +211,8 @@ func _record_dialogue(encounter: Encounter) -> void:
 		"speaker": "aia" if encounter.speaker == Encounter.Speaker.AIA else "llem",
 		"line": encounter.line,
 		"advice": _advice_name(encounter.advice),
+		"rhythm": _number(encounter.rhythm),
+		"pace_goal": _number(encounter.pace_goal) if encounter.pace_goal > 0.0 else null,
 	})
 	if encounter.advice != Encounter.Advice.NONE and encounter.advice != _pending:
 		_finish_advice("superseded", encounter.age)
@@ -237,7 +236,6 @@ func _finish_advice(outcome: String, age: float) -> void:
 		"latency_s": _number(elapsed),
 	})
 	_pending = Encounter.Advice.NONE
-	_correction_time = 0.0
 
 
 func _phase_name(value: Encounter.Phase) -> String:

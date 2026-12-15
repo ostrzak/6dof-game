@@ -23,6 +23,15 @@ var _pose_yaw := 0.0
 var _gesture := 0.0
 var _kiss := 0.0
 var _clock := 0.0
+var _cycle := 0.0
+var _follow := 0.0
+var _soften := 0.0
+var _withdraw := 0.0
+var _reach := 0.0
+var _mood := 0.0
+var _attention := 0.0
+var _shadow: MeshInstance3D
+var _palm_shadows: Array[MeshInstance3D] = []
 var _wrists: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _hand_contact: Array[float] = [0.0, 0.0]
 var _touch_pose := randi_range(0, AIA_TOUCH_POSES.size() - 1)
@@ -45,12 +54,20 @@ func reset_pose() -> void:
 	_gesture = 0.0
 	_kiss = 0.0
 	_clock = 0.0
+	_cycle = 0.0
+	_follow = 0.0
+	_soften = 0.0
+	_withdraw = 0.0
+	_reach = 0.0
+	_mood = 0.0
+	_attention = 0.0
 	_hand_contact = [0.0, 0.0]
 	_body_touch = [0.0, 0.0]
 	_touch_pose = (_touch_pose + randi_range(1, AIA_TOUCH_POSES.size() - 1)) % AIA_TOUCH_POSES.size()
 
 
-func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2) -> void:
+func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2,
+		voice: Vector2 = Vector2.ZERO, voiced_breath: Vector2 = Vector2.ZERO) -> void:
 	var active := encounter.phase == Encounter.Phase.ACTIVE
 	var climax := encounter.climax_weight()
 	_clock += delta
@@ -58,40 +75,64 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2) -> 
 	_kiss = lerpf(_kiss, encounter.kiss_weight(), blend)
 	var kiss := _kiss
 	_separation = move_toward(_separation, 0.0 if active else 1.0, delta * 2.1)
-	_pose_offset = _pose_offset.lerp(motion.offset, blend)
-	_pose_yaw = lerpf(_pose_yaw, -motion.yaw, blend)
+	_pose_offset = motion.offset if active else _pose_offset.lerp(motion.offset, blend)
+	_pose_yaw = -motion.yaw if active else lerpf(_pose_yaw, -motion.yaw, blend)
 	_gesture = move_toward(_gesture, 1.0 if encounter.holding_up_hand() else 0.0, delta * 2.5)
 
-	var breath := sin(_clock * 2.05) * 0.012
+	# Aia follows with a slight delay, so a change of pace has a visible
+	# response independent of the next spoken turn.
+	_follow = lerpf(_follow, motion.local_offset().z, 1.0 - exp(-delta * 7.5))
+	_soften = lerpf(_soften, encounter.warmth, blend * 0.62)
+	_withdraw = lerpf(_withdraw, encounter.tension, blend * 0.7)
+	var responding := encounter.age - encounter.positive_at
+	var nod := sin(responding * 7.0) * sin(PI * responding / 0.94) if responding < 0.94 else 0.0
+	var smile := 1.0 - smoothstep(0.7, 2.4, responding)
+	var speaking := encounter.age < encounter.speech_until
+	var listening := speaking and encounter.speaker == Encounter.Speaker.LLEM
+	_attention = lerpf(_attention, 1.0 if listening else 0.0, blend)
+	_mood = lerpf(_mood, clampf(0.85 * _soften + smile + kiss, 0.0, 1.0), blend)
+	_reach = lerpf(_reach, 1.0 if encounter.needs_right_space() and active else 0.0, blend * 0.50)
+	_cycle += delta * (1.67 + 1.7 * encounter.pace + 0.19 * sin(0.51 * _clock))
+	var breath := sin(_cycle) * 0.014 + voiced_breath.x * 0.030
 	var eased := smoothstep(0.0, 1.0, _separation)
-	var tension := 1.0 - smoothstep(0.25, 0.70, encounter.comfort)
-	var ease_y := 0.032 * encounter.comfort + breath + climax * 0.068
-	var woman_hips := Vector3(0.0, 0.738, 0.27 - tension * 0.035)
-	var woman_shoulders := Vector3(0.0, 0.752 + ease_y + kiss * 0.055, -0.62 - tension * 0.022)
+	var tension := maxf(_withdraw, 1.0 - smoothstep(0.25, 0.70, encounter.comfort))
+	var follow := clampf(_follow * 0.38, -0.041, 0.041) * _soften
+	var lean := (_soften * 0.054 + 0.015 * smile + 0.028 * _attention) * (1.0 - kiss)
+	var ease_y := 0.022 + lean + breath + climax * 0.068
+	var woman_hips := Vector3(0.0, 0.706 - follow * 0.34, 0.27 - tension * 0.035 + follow)
+	var woman_shoulders := Vector3(-_reach * 0.036, 0.728 + ease_y + kiss * 0.055,
+		-0.62 - tension * 0.040 + lean * 0.40 + follow * 0.35)
 	var woman_head := Vector3(
-		0.011 + eased * 0.065 + tension * 0.032,
-		0.794 + breath * 0.5 + climax * 0.036 + kiss * 0.098,
-		-0.94 - tension * 0.027 + kiss * 0.041
+		0.011 + eased * 0.065 + tension * 0.061 - _reach * 0.030,
+		0.835 + breath * 0.54 + climax * 0.034 + kiss * 0.078 + lean * 1.23 + nod * 0.019,
+		-0.905 - tension * 0.019 + kiss * 0.041 + lean * 0.92 + follow * 0.45
 	)
-	var gaze := Vector3(0.04 + eased * 0.25 + tension * 0.24, 0.89 + eased * 0.12, 0.42 - eased * 0.25)
+	var gaze := Vector3(0.36 + eased * 0.15 + tension * 0.40 - _attention * 0.15,
+		0.92 + eased * 0.12, 0.39 - eased * 0.25 + nod * 0.28 + lean * 1.54 - tension * 0.31)
 	gaze = gaze.lerp(Vector3(0.12, 1.0, 0.07), kiss)
-	var blink := 0.28 if fposmod(_clock + 2.3, 5.2) < 0.16 else 1.0
-	aia.pose_body(woman_hips, woman_shoulders, woman_head, gaze, Vector3.FORWARD,
-		Vector3.RIGHT, blink - maxf(climax, kiss) * 0.68)
+	var blink := smoothstep(0.0, 0.095, absf(fposmod(_clock + 2.3 + sin(_clock * 0.74) * 0.4, 4.85) - 0.10))
+	var eyes := blink * (1.0 - maxf(climax, kiss)) * (1.0 - _mood * 0.30)
+	aia.pose_body(woman_hips, woman_shoulders, woman_head, gaze, Vector3.FORWARD, Vector3.RIGHT, eyes)
+	aia.expression(_mood, tension, maxf(voice.x, climax * 0.40) * (1.0 - kiss), -tension)
 
-	var man_hips := Vector3(0.0, 1.051 + eased * 0.27, 0.36 + eased * 0.24) + _pose_offset
-	var man_shoulders := Vector3(0.0, 1.446 + breath + eased * 0.25, -0.55 + eased * 0.44)
-	man_shoulders = (man_shoulders - man_hips).rotated(Vector3.UP, _pose_yaw) + man_hips
+	var pivot := Vector3(0.0, 1.006 + eased * 0.27, 0.36 + eased * 0.24)
+	var man_hips := pivot + _pose_offset
+	var man_breath := 0.012 * sin(_cycle * 0.92 + 1.36) + voiced_breath.y * 0.020
+	var man_shoulders := Vector3(0.0, 1.379 + man_breath + eased * 0.23, -0.55 + eased * 0.44)
+	man_shoulders = (man_shoulders - pivot).rotated(Vector3.UP, _pose_yaw) + pivot
 	man_shoulders += _pose_offset * 0.55
 	man_shoulders = man_shoulders.lerp(Vector3(0.031, 1.23, -0.66), kiss)
-	var man_head := man_shoulders + Vector3(0.0, 0.026 + eased * 0.031, -0.236).rotated(Vector3.UP, _pose_yaw)
-	man_head = man_head.lerp(woman_head + Vector3(0.028, 0.221, 0.033), kiss)
+	var man_head := man_shoulders + Vector3(0.0, 0.016 + eased * 0.031, -0.213).rotated(Vector3.UP, _pose_yaw)
+	man_head = man_head.lerp(woman_head + Vector3(0.028, 0.221, 0.043), kiss)
 	var man_gaze := (woman_head - man_head).normalized()
-	var gaze_blend := 0.23 if encounter.speaker == Encounter.Speaker.LLEM else 0.48
+	var gaze_blend := 0.34 - _attention * 0.2
 	man_gaze = man_gaze.lerp(Vector3(0.02, -0.78, -0.62), gaze_blend * (1.0 - kiss))
 	var man_right := Vector3.RIGHT.rotated(Vector3.UP, _pose_yaw)
 	llem.pose_body(man_hips, man_shoulders, man_head, man_gaze, Vector3.FORWARD,
-		man_right, 1.0 - kiss * 0.70, true)
+		man_right, (1.0 - kiss) * smoothstep(0.0, 0.095, absf(fposmod(_clock + 1.7, 5.3) - 0.11)), true)
+	llem.expression(_mood * 0.7, tension * 0.3, voice.y * (1.0 - kiss), 0.0)
+	_shadow.position.x = _pose_offset.x * 0.4
+	_shadow.position.z = _pose_offset.z * 0.4
 	var pelvis_contact := aia.torso.transform * Vector3(0.0, -0.51, 0.70)
 	llem.pose_penis(pelvis_contact, eased)
 
@@ -111,19 +152,20 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2) -> 
 func _pose_arms(index: int, side: float, encounter: Encounter, grip: float, eased: float,
 		kiss: float, blend: float, aia_shoulders: Vector3, man_shoulders: Vector3,
 		man_right: Vector3) -> void:
-	var target := Vector3(side * 0.402, MATTRESS + 0.044, -0.51)
+	var target := Vector3(side * 0.402, MATTRESS + 0.031, -0.51)
 	match encounter.hands[index]:
 		Encounter.Hand.WIDE:
-			target = Vector3(side * 0.747, MATTRESS + 0.044, -0.37)
+			target = Vector3(side * 0.747, MATTRESS + 0.031, -0.37)
 		Encounter.Hand.OFFER:
-			target = Vector3(side * 0.64, MATTRESS + 0.084, -0.565)
-	target = target.lerp(Vector3(side * 0.402, MATTRESS + 0.044, -0.26), eased)
+			target = Vector3(side * 0.64, MATTRESS + 0.054, -0.565)
+	target = target.lerp(Vector3(side * 0.402, MATTRESS + 0.031, -0.26), eased)
 	_wrists[index] = _wrists[index].lerp(target, blend)
 	var upper_wrist := _wrists[index]
+	_palm_shadows[index].position = Vector3(upper_wrist.x, MATTRESS + 0.002, upper_wrist.z - 0.05)
 	var upper_elbow := Vector3(
-		lerpf(side * 0.35, upper_wrist.x, 0.52) + kiss * 0.045 * side,
+		lerpf(side * 0.35 + man_shoulders.x * 0.50, upper_wrist.x, 0.52) + kiss * 0.14 * side + side * maxf(0.0, 1.4 - man_shoulders.y) * 0.32,
 		1.04 + eased * 0.15 - kiss * 0.087,
-		lerpf(-0.41 + eased * 0.23, upper_wrist.z, 0.16)
+		lerpf(-0.39 + eased * 0.23 + _pose_offset.z * 0.29, upper_wrist.z, 0.16)
 	)
 	llem.pose_arm(index, man_shoulders + side * man_right * 0.235,
 		upper_elbow, upper_wrist, upper_wrist + Vector3(side * 0.015, -0.006, -0.125),
@@ -134,12 +176,12 @@ func _pose_arms(index: int, side: float, encounter: Encounter, grip: float, ease
 
 
 func _pose_aia_arm(index: int, side: float, shoulder: Vector3, encounter: Encounter, blend: float) -> void:
-	var hand_lift := _gesture if index == 1 else 0.0
+	var hand_lift := maxf(_gesture, _reach * 0.7) if index == 1 else 0.0
 	_hand_contact[index] = lerpf(_hand_contact[index], 1.0 if encounter.joined[index] else 0.0, blend)
 	var hold := _hand_contact[index]
 	var elbow_hint := Vector3(side * 0.62, MATTRESS + 0.10 + hand_lift * 0.18, -0.39)
 	var wrist := Vector3(side * 0.57, MATTRESS + 0.052 + hand_lift * 0.41, -0.86)
-	wrist = wrist.lerp(Vector3(side * 0.61, MATTRESS + 0.080, -0.70), hold)
+	wrist = wrist.lerp(Vector3(side * 0.61, MATTRESS + 0.049, -0.70), hold)
 	var finger_offset := Vector3(side * 0.028, 0.006 + hand_lift * 0.13,
 		lerpf(-0.114 + hand_lift * 0.06, 0.13, hold))
 
@@ -155,13 +197,14 @@ func _pose_aia_arm(index: int, side: float, shoulder: Vector3, encounter: Encoun
 		var tracking := 1.0 if _body_touch[index] < 0.01 else minf(blend * 3.2, 1.0)
 		_touch_frames[index] = _touch_frames[index].interpolate_with(touch_frame, tracking)
 	_body_touch[index] = lerpf(_body_touch[index], 1.0 if eligible else 0.0, blend * 0.60)
-	var touch := _body_touch[index] * (1.0 - hold)
+	var touch := _body_touch[index] * (1.0 - hold) * (1.0 - hand_lift) * (1.0 - _withdraw * 0.20)
 	var contact := _touch_frames[index]
-	wrist = wrist.lerp(_touch_wrist(contact), touch)
+	var slide := contact.basis.y * (0.058 * _mood + 0.036 * _soften * sin(_cycle * 0.73))
+	wrist = wrist.lerp(_touch_wrist(contact) + slide, touch)
 	finger_offset = finger_offset.lerp(contact.basis.y * TOUCH_FINGER_LENGTH, touch)
 	var palm_axis := Vector3.RIGHT.lerp(contact.basis.x, touch)
 	aia.reach_arm(index, shoulder, wrist, elbow_hint, finger_offset,
-		hold * 0.22 + touch * 0.10, palm_axis)
+		hold * (0.22 + _soften * 0.31) + touch * (0.1 + 0.33 * _mood), palm_axis)
 
 
 func _touch_wrist(frame: Transform3D) -> Vector3:
@@ -174,43 +217,44 @@ func _build_room() -> void:
 	atmosphere.background_mode = Environment.BG_COLOR
 	atmosphere.background_color = Color("#654d63")
 	atmosphere.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	atmosphere.ambient_light_color = Color("#e0c3d6")
-	atmosphere.ambient_light_energy = 0.43
+	atmosphere.ambient_light_color = Color("#e8dced")
+	atmosphere.ambient_light_energy = 0.55
 	world.environment = atmosphere
 	add_child(world)
 
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 4.35
-	camera.position = Vector3(5.55, 3.73, -3.72)
+	camera.size = 2.42
+	camera.position = Vector3(6.38, 3.13, -2.52)
 	add_child(camera)
-	camera.look_at(Vector3(-0.05, 0.81, 0.02))
+	camera.look_at(Vector3(0.0, 0.91, -0.03))
 	camera.current = true
 
 	var key := DirectionalLight3D.new()
-	key.light_color = Color("#ffe4ca")
-	key.light_energy = 1.04
-	key.rotation_degrees = Vector3(-51.0, -28.0, 8.0)
+	key.light_color = Color("#ffede4")
+	key.light_energy = 0.66
+	key.rotation_degrees = Vector3(-48.0, 61.0, 0.0)
 	key.shadow_enabled = true
 	key.directional_shadow_max_distance = 15.0
-	key.shadow_normal_bias = 0.62
+	key.shadow_normal_bias = 0.66
+	key.shadow_opacity = 0.55
 	add_child(key)
 
 	var fill := OmniLight3D.new()
-	fill.light_color = Color("#e8bfd0")
-	fill.light_energy = 0.85
+	fill.light_color = Color("#ffb591")
+	fill.light_energy = 0.8
 	fill.omni_range = 6.4
 	fill.position = Vector3(-1.9, 2.75, -1.4)
 	add_child(fill)
 
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(32.0, 32.0)
-	var floor_piece := Shapes.solid(self, floor_mesh, Shapes.matte(Color("#745760")))
+	var floor_piece := Shapes.solid(self, floor_mesh, Shapes.matte(Color("#503844")))
 	floor_piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var wall := Shapes.matte(Color("#685064"))
+	var wall := Shapes.matte(Color("#3c354e"))
 	_build_wall(Vector3(-3.17, 2.06, 0.0), Vector3(0.22, 4.2, 12.0), wall)
 	_build_wall(Vector3(0.0, 2.06, 3.62), Vector3(10.0, 4.2, 0.22), wall)
-	var trim := Shapes.matte(Color("#806575"))
+	var trim := Shapes.matte(Color("#46384c"))
 	_build_wall(Vector3(-3.035, 0.068, 0.0), Vector3(0.07, 0.16, 12.0), trim)
 	_build_wall(Vector3(0.0, 0.068, 3.49), Vector3(10.0, 0.16, 0.07), trim)
 
@@ -224,10 +268,10 @@ func _build_room() -> void:
 	rug_inlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var frame := Shapes.matte(Color("#734a50"))
-	var upholstery := Shapes.matte(Color("#af7e7c"))
-	var sheet := Shapes.matte(Color("#c5b5ad"))
-	var pillow := Shapes.matte(Color("#cdb1ac"))
-	var throw := Shapes.matte(Color("#9c6773"))
+	var upholstery := Shapes.matte(Color("#745067"))
+	var sheet := Shapes.matte(Color("#62818b"))
+	var pillow := Shapes.matte(Color("#c8b3a5"))
+	var throw := Shapes.matte(Color("#ae6261"))
 	for side in [-1.0, 1.0]:
 		for end in [-1.0, 1.0]:
 			Shapes.cylinder(self, Vector3(side * 0.99, 0.13, end * 1.38), 0.086, 0.056, 0.24, frame)
@@ -235,7 +279,7 @@ func _build_room() -> void:
 	Shapes.rounded_box(self, Vector3(0.0, 0.438, 0.0), Vector3(2.20, 0.15, 3.28), 0.064, upholstery)
 	Shapes.rounded_box(self, Vector3(0.0, 0.537, 0.0), Vector3(2.17, 0.156, 3.25), 0.071, sheet)
 	Shapes.rounded_box(self, Vector3(0.0, 0.493, -1.692), Vector3(2.27, 0.64, 0.22), 0.10, upholstery)
-	Shapes.rounded_box(self, Vector3(0.018, 0.668, -1.171), Vector3(0.99, 0.155, 0.63), 0.075, pillow)
+	Shapes.rounded_box(self, Vector3(0.018, 0.674, -1.113), Vector3(0.99, 0.155, 0.72), 0.075, pillow)
 	var side_pillow := Shapes.rounded_box(self, Vector3(-0.823, 0.660, -1.204),
 		Vector3(0.39, 0.139, 0.54), 0.063, throw)
 	side_pillow.rotation.y = -0.24
@@ -246,6 +290,35 @@ func _build_room() -> void:
 			Vector3(0.036, 0.20, 0.395), 0.016, throw)
 
 	_build_details(frame, pillow, throw)
+	_shadow = _contact_shadow(Vector2(1.59, 2.72), Vector3(0.0, MATTRESS + 0.001, 0.0), 0.71)
+	for hand in 2:
+		_palm_shadows.append(_contact_shadow(Vector2(0.32, 0.48), Vector3.ZERO, 0.6))
+	_contact_shadow(Vector2(3.65, 4.61), Vector3(0.0, 0.05, 0.0), 0.84)
+	_contact_shadow(Vector2(0.82, 0.82), Vector3(-2.35, 0.013, 2.65), 0.63)
+	# Slim piping along the folded cover and the pillow edge.
+	for edge in [1.268, 1.29, 1.503]:
+		Shapes.rounded_box(self, Vector3(0, 0.648 if edge < 1.4 else 0.666, edge),
+			Vector3(2.16, 0.005, 0.009), 0.002, pillow if edge < 1.4 else throw)
+
+
+func _contact_shadow(footprint: Vector2, at: Vector3, opacity: float) -> MeshInstance3D:
+	var color := Color("#201428", opacity)
+	var texture := GradientTexture2D.new()
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(0.5, 1.0)
+	texture.gradient = Gradient.new()
+	texture.gradient.offsets = PackedFloat32Array([0.0, 0.36, 0.75, 1.0])
+	texture.gradient.colors = PackedColorArray([color, Color(color, opacity * 0.8), Color(color, opacity * 0.16), Color(color, 0.0)])
+	var material := Shapes.matte(Color.WHITE)
+	material.albedo_texture = texture
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var mesh := PlaneMesh.new()
+	mesh.size = footprint
+	var piece := Shapes.solid(self, mesh, material, at)
+	piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return piece
 
 
 func _build_wall(point: Vector3, size: Vector3, material: Material) -> void:
@@ -256,7 +329,7 @@ func _build_wall(point: Vector3, size: Vector3, material: Material) -> void:
 
 
 func _build_details(frame: Material, paper: Material, clay: Material) -> void:
-	var pedestal := Vector3(-1.62, 0.0, -1.33)
+	var pedestal := Vector3(-1.40, 0.0, -1.26)
 	Shapes.cylinder(self, pedestal + Vector3(0.0, 0.08, 0.0), 0.31, 0.34, 0.11, frame)
 	Shapes.cylinder(self, pedestal + Vector3(0.0, 0.34, 0.0), 0.17, 0.24, 0.52, frame)
 	Shapes.cylinder(self, pedestal + Vector3(0.0, 0.62, 0.0), 0.36, 0.36, 0.09, frame)
@@ -274,10 +347,16 @@ func _build_details(frame: Material, paper: Material, clay: Material) -> void:
 	var shade := Shapes.matte(Color("#ead2b1"))
 	shade.emission_enabled = true
 	shade.emission = Color("#f4ac59")
-	shade.emission_energy_multiplier = 0.16
+	shade.emission_energy_multiplier = 0.65
 	Shapes.cylinder(self, lamp + Vector3(0.0, 1.057, 0.0), 0.155, 0.248, 0.269, shade)
 
-	var vase := Vector3(-2.41, 0.0, 1.30)
+	var glow := OmniLight3D.new()
+	glow.position = lamp + Vector3(0.0, 1.05, 0.0)
+	glow.light_color = Color("#ffc18c")
+	glow.light_energy = 1.13
+	glow.omni_range = 2.75
+	add_child(glow)
+	var vase := Vector3(-2.35, 0.0, 2.65)
 	var ceramic := Shapes.matte(Color("#c58c86"))
 	Shapes.ball(self, vase + Vector3.UP * 0.24, Vector3(0.24, 0.27, 0.23), ceramic)
 	Shapes.cylinder(self, vase + Vector3.UP * 0.47, 0.104, 0.123, 0.16, ceramic)

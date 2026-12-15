@@ -20,8 +20,12 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	seed(7)
+	_test_conversation()
+	await _test_pose_feedback()
 	_test_motion()
-	_test_consent()
+	_test_steering_stability()
+	_test_continuous_control()
 	_test_feedback()
 	_test_recovery_feedback()
 	_test_disengagement()
@@ -32,12 +36,86 @@ func _run() -> void:
 	await _test_playable_arc()
 	await _test_controls()
 	await _test_rejoin_controls()
+	# Let the mixer retire stopped streams when running with --fixed-fps.
+	OS.delay_msec(100)
+	await process_frame
+	await process_frame
 	print("Gameplay: %d checks, %d failures." % [_checks, _failures])
 	quit(1 if _failures else 0)
 
 
+func _test_conversation() -> void:
+	var e := Encounter.new()
+	var questions: Array[String] = []
+	for turn in 3:
+		_check(e.check_in(), "a fresh check-in is accepted")
+		while e.waiting_to_speak():
+			e.advance(DT, 0.41)
+		questions.append(e.line)
+		var question_end := e.speech_until
+		_until_answer(e, 0.41)
+		_check(e.spoken_at >= question_end + 0.20, "the answer follows a complete question")
+	_check(questions[0] != questions[1] and questions[1] != questions[2] and questions[0] != questions[2],
+		"successive check-ins vary the words")
+	var stale := Encounter.new()
+	stale.check_in()
+	_tick(stale, 2.8, 0.48, 0.90)
+	_until_answer(stale, 0.48, 0.50)
+	_check(stale.advice == Encounter.Advice.NONE, "an answer uses current movement, not an old mistake")
+	var touch := Encounter.new()
+	touch.cycle_hand(1)
+	touch.cycle_hand(1)
+	_tick(touch, 7.0, 0.39)
+	_check(touch.request == Encounter.Advice.RIGHT_FIRMER, "pressure advice tracks the offered hand")
+	touch.cycle_hand(1)
+	_tick(touch, 0.25, 0.39)
+	_check(touch.request == Encounter.Advice.NONE and touch.request_outcome == "withdrawn",
+		"withdrawing the offer also withdraws impossible advice")
+	var late := Encounter.new()
+	_tick(late, 14.5, 0.45)
+	late.cycle_hand(1)
+	_tick(late, Encounter.RHYTHM_REQUEST_WINDOW + 0.5, 0.45)
+	_check(late.phase == Encounter.Phase.ACTIVE and late.request == Encounter.Advice.NONE,
+		"an unanswered tempo change expires and never blocks input")
+
+
+func _test_pose_feedback() -> void:
+	var game: Main = MAIN_SCENE.instantiate()
+	root.add_child(game)
+	game.begin()
+	game.set_physics_process(false)
+	var initial := game.stage.aia.head.position
+	for frame in 102:
+		game.step(DT, Vector2.ZERO, Vector2.UP * sin(frame * DT * TAU * 0.9) * 0.50)
+	var relaxed := game.stage.aia.head.position
+	_check(game.encounter.dialogue_revision == 0 and relaxed.y > initial.y + 0.035 and game.stage._mood > 0.5,
+		"Aia leans in before the first positive line")
+	var depth := game.motion.depth()
+	for frame in 25:
+		game.step(DT, Vector2.LEFT * 0.8, Vector2.ZERO)
+	_check(absf(game.motion.depth() - depth) < 0.03 and game.stage._pose_offset.is_equal_approx(game.motion.offset),
+		"the visual rig directly follows the local pose during a turn")
+	for frame in 72:
+		game.step(DT, Vector2.ZERO, Vector2.ZERO)
+	_check(game.stage.aia.head.position.y < relaxed.y - 0.025 and game.stage._withdraw > 0.85,
+		"Aia moves back and turns away when alignment stays off")
+	var offset := game.motion.offset
+	var yaw := game.motion.yaw
+	for frame in 920:
+		game.step(DT, Vector2.ZERO, Vector2.ZERO)
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.stage._separation == 0.0
+		and game.motion.offset.is_equal_approx(offset) and is_equal_approx(game.motion.yaw, yaw),
+		"extended stillness and crossing 14 seconds never recenter the rig")
+	game.step(DT, Vector2.RIGHT, Vector2.ZERO)
+	_check(game.motion.yaw > yaw, "after stillness the very next sample turns the character")
+	game.show_title()
+	game.queue_free()
+	await process_frame
+
+
 func _test_motion() -> void:
 	var motion := Motion.new()
+	motion.mode = Motion.Mode.SWEEP
 	motion.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
 	motion.step(DT, Vector2(0.13, -0.13), Vector2(0.13, 0.13), Vector2.ZERO, Vector2.ZERO, true)
 	_check(motion.offset == Vector3.ZERO and motion.yaw == 0.0, "stick drift stays in deadzone")
@@ -70,45 +148,88 @@ func _test_motion() -> void:
 	_check(stopped < 0.0001, "released sticks stop")
 	for frame in 60:
 		motion.step(DT, Vector2.ZERO, Vector2(0.0, -1.0), Vector2.ZERO, Vector2.ZERO, true)
-	_check(is_equal_approx(motion.offset.z, -Motion.TRAVEL.z), "a held stick stops at the travel limit")
+	_check(is_equal_approx(motion.local_offset().z, -Motion.TRAVEL.z), "a held stick stops at the travel limit")
 	motion.step(DT, Vector2.ONE, Vector2.ONE, Vector2.ONE, Vector2.ONE, false)
 	_check(motion.offset == Vector3.ZERO and motion.yaw == 0.0, "paused contact ignores motion")
 
 
-func _test_consent() -> void:
-	var encounter := Encounter.new()
-	_tick(encounter, 7.8)
-	_check(encounter.phase == Encounter.Phase.ACTIVE, "the opening gives time to read the controls")
-	_tick(encounter, 0.35)
-	_check(encounter.phase == Encounter.Phase.REST, "still sticks automatically enter a pause")
-	_tick(encounter, 5.95)
-	_check(encounter.phase == Encounter.Phase.REST and encounter.partner_paused,
-		"Aia initiates the pause with no input")
-	_check(encounter.holding_up_hand(), "Aia raises her hand during her request")
-	encounter.check_in()
-	_check(encounter.phase == Encounter.Phase.INVITATION and encounter.speaker == Encounter.Speaker.LLEM,
-		"check-in during rest sends an invitation")
-	_tick(encounter, 1.2, 1.0)
-	_check(encounter.phase == Encounter.Phase.REST and encounter.line.contains("another moment"),
-		"an early invitation can be declined while movement is disabled")
-	_tick(encounter, 3.0)
-	_check(encounter.phase == Encounter.Phase.REST, "elapsed time alone does not resume contact")
-	encounter.check_in()
-	_tick(encounter, 1.2)
-	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.line.begins_with("Yes"),
-		"a fresh invitation and explicit agreement resume contact")
-	_tick(encounter, 3.7)
-	_check(encounter.phase == Encounter.Phase.ACTIVE, "a short lull leaves room to settle")
-	_tick(encounter, 0.45)
-	_tick(encounter, 1.1, 0.8)
-	_check(encounter.phase == Encounter.Phase.REST, "motion alone cannot resume an inactivity pause")
-	encounter.check_in()
-	_tick(encounter, 1.2)
-	_check(encounter.phase == Encounter.Phase.ACTIVE, "player pause needs a new agreement too")
+func _test_steering_stability() -> void:
+	for mode in [Motion.Mode.TILT, Motion.Mode.SWEEP]:
+		var expected := 0.036 if mode == Motion.Mode.TILT else Motion.STICK_TRAVEL.z
+		for hz in [30, 60, 120]:
+			var dt := 1.0 / float(hz)
+			var flick := Motion.new()
+			flick.mode = mode
+			flick.step(dt, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
+			flick.step(dt, Vector2.ZERO, Vector2.UP, Vector2.ZERO, Vector2.ZERO, true)
+			_check(flick.depth() > 0.51, "a flick is visible on the first tick in mode %d at %d Hz" % [mode, hz])
+			for frame in hz:
+				flick.step(dt, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
+			_check(absf(flick.local_offset().z + expected) < 0.00001,
+				"flick travel is independent of sample rate in mode %d at %d Hz" % [mode, hz])
 
+		var move := Motion.new()
+		move.mode = mode
+		var reference := Motion.new()
+		reference.mode = mode
+		var drift := 0.0
+		var error := 0.0
+		for frame in int(Encounter.LENGTH / DT):
+			var angle := sin(TAU * frame / 180.0) * 0.64
+			var stroke := Vector2.DOWN * sin(TAU * frame / 60.0) * 0.60
+			move.step(DT, Vector2(angle, 0), stroke, Vector2.ZERO, Vector2.ZERO, true)
+			reference.step(DT, Vector2.ZERO, stroke, Vector2.ZERO, Vector2.ZERO, true)
+			drift = maxf(drift, absf(move.local_offset().x))
+			error = maxf(error, absf(move.depth() - reference.depth()))
+		for frame in 40:
+			move.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
+		_check(drift < 0.000001 and error < 0.000001, "turning never changes lateral travel or depth in mode %d" % mode)
+		_check(absf(move.depth() - 0.5) < 0.00002, "324 seconds of repeated strokes preserve centre in mode %d" % mode)
+		for frame in 100:
+			move.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, true)
+		_check(move.local_offset().is_equal_approx(Vector3(Motion.TRAVEL.x, 0.0, Motion.TRAVEL.z)),
+			"limits stay in the local frame at maximum yaw in mode %d" % mode)
+		for frame in 75:
+			move.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.LEFT, Vector2.ZERO, true)
+		_check(move.depth() < 0.00001 and move.outward_speed() == 0.0, "yaw alone cannot trigger a slip in mode %d" % mode)
+
+	var tilt := Motion.new()
+	for frame in 10:
+		tilt.step(DT, Vector2.ZERO, Vector2.DOWN, Vector2.ZERO, Vector2.ZERO, true)
+	var halfway := tilt.depth()
+	for frame in 10:
+		tilt.step(DT, Vector2.ZERO, Vector2.DOWN, Vector2.ZERO, Vector2.ZERO, true)
+	_check(tilt.depth() < halfway - 0.1, "holding a tilt maintains movement")
+	var previous := tilt.depth()
+	tilt.step(DT, Vector2.ZERO, Vector2.UP, Vector2.ZERO, Vector2.ZERO, true)
+	_check(tilt.depth() > previous, "a direct reversal takes effect on its first tick")
+
+
+func _test_continuous_control() -> void:
+	var encounter := Encounter.new()
+	_tick(encounter, 14.6, 0.48)
+	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.request == Encounter.Advice.PACE,
+		"Aia can ask for a slower pace without interrupting movement")
+	_tick(encounter, 1.0, 0.48)
+	_check(encounter.request == Encounter.Advice.PACE, "unchanged speed cannot satisfy a relative change")
+	_tick(encounter, 2.0, 0.27)
+	_check(encounter.request == Encounter.Advice.NONE and encounter.positive_at > 15.0,
+		"a gentler sustained rhythm gets an acknowledgment")
+	var slow := Encounter.new()
+	_tick(slow, 14.6, 0.21)
+	_check(slow.request == Encounter.Advice.FASTER, "a steady slower rhythm can prompt an increase instead")
+	_tick(slow, 2.0, 0.35)
+	_check(slow.request == Encounter.Advice.NONE, "an increase resolves the relative request")
+	_tick(encounter, 14.5)
+	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.pace < 0.01,
+		"putting the controller down for an extended time keeps the pose available")
+	_tick(encounter, 0.6, 0.31)
+	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.pace > 0.25,
+		"movement resumes directly without any invitation")
 	var idle := Encounter.new()
 	_tick(idle, Encounter.LENGTH - 1.0)
-	_check(idle.phase == Encounter.Phase.REST, "the idle scene continues until the study-based clock expires")
+	_check(idle.phase == Encounter.Phase.ACTIVE and idle.dialogue_revision == 0 and not idle.needs_right_space(),
+		"an untouched scene never interrupts or gives unsolicited movement advice")
 	_tick(idle, 1.2)
 	_check(idle.phase == Encounter.Phase.COMPLETE and is_equal_approx(idle.age, 324.0),
 		"putting the controller down reaches the lesson at 5 minutes 24 seconds")
@@ -117,29 +238,25 @@ func _test_consent() -> void:
 func _test_feedback() -> void:
 	var encounter := Encounter.new()
 	encounter.check_in()
-	_tick(encounter, 0.9, 0.43)
+	_until_answer(encounter, 0.43)
 	_check(encounter.line.contains("pace feels good"), "check-in dialogue reflects the pace")
 
-	_tick(encounter, 13.3, 0.43)
-	_tick(encounter, 3.0)
-	encounter.check_in()
-	_tick(encounter, 1.2)
 	encounter.cycle_hand(1)
-	_tick(encounter, 12.0, 0.43)
+	_tick(encounter, 14.2 - encounter.age, 0.43)
+	_tick(encounter, 30.0 - encounter.age, 0.27)
 	_check(encounter.climax_at >= 28.0 and encounter.climax_weight() > 0.0,
-		"comfortable movement after agreement can trigger the distinct cue")
+		"comfortable movement can trigger the distinct cue")
 	_tick(encounter, 4.2)
-	_check(encounter.phase == Encounter.Phase.REST and encounter.climax_weight() == 0.0
-		and encounter.rumble() == Vector2.ZERO, "inactivity ends contact and stops all cues")
-	encounter.check_in()
-	_tick(encounter, 1.2)
-	_check(encounter.climax_weight() == 0.0, "interrupted cue does not restart with contact")
+	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.climax_weight() == 0.0
+		and encounter.rumble() == Vector2.ZERO, "the breath resolves without leaving active play")
+	_tick(encounter, 6.0, 0.32)
+	_check(encounter.climax_weight() == 0.0, "the special cue does not repeat")
 
 	var urgency := Encounter.new()
 	_tick(urgency, 17.1, 1.0)
 	urgency.check_in()
-	_tick(urgency, 1.2, 1.0)
-	_check(urgency.phase == Encounter.Phase.ACTIVE, "agreement still gates resuming after the first pause")
+	_until_answer(urgency, 1.0)
+	_check(urgency.phase == Encounter.Phase.ACTIVE, "a check-in does not interrupt control")
 	_tick(urgency, 15.2, 1.0)
 	var light := urgency.rumble()
 	_check(light.x > 0.0 and light.x < 0.3, "rising arousal produces light rumble")
@@ -163,11 +280,11 @@ func _test_report() -> void:
 	var report := EncounterReport.new()
 	encounter.check_in()
 	report.record_action("check_in", encounter)
-	for frame in 60:
+	for frame in 248:
 		encounter.advance(DT, 0.98)
 		report.record_step(DT, encounter, motion, Vector2.ZERO, true)
 	_check(encounter.advice == Encounter.Advice.PACE, "fast check-in creates a measurable pace request")
-	for frame in 63:
+	for frame in 85:
 		encounter.advance(DT, 0.4)
 		report.record_step(DT, encounter, motion, Vector2.ZERO, true)
 	for frame in 275:
@@ -182,8 +299,8 @@ func _test_report() -> void:
 		"the report includes input actions and a sampled trajectory")
 	_check(summary["feedback_resolved"] == 1 and summary["mean_feedback_response_s"] >= EncounterReport.CORRECTION_HOLD,
 		"the report times a sustained correction to Aia’s request")
-	_check(summary["paused_motion_input_s"] > 0.25 and summary["comfortable_movement_s"] > 0.0,
-		"the report distinguishes paused input and comfortable movement")
+	_check(summary["paused_motion_input_s"] == 0.0 and summary["paused_s"] == 0.0 and summary["comfortable_movement_s"] > 0.0,
+		"the report keeps idle time active and measures comfortable movement")
 	var path := report.save("test", encounter.age)
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if not path.is_empty() else null
 	_check(saved is Dictionary and saved["schema_version"] == 2, "the report saves locally as valid JSON")
@@ -192,7 +309,7 @@ func _test_report() -> void:
 func _test_recovery_feedback() -> void:
 	var slow := Encounter.new()
 	slow.check_in()
-	_tick(slow, 0.9, 0.08)
+	_until_answer(slow, 0.08)
 	_check(slow.advice == Encounter.Advice.FASTER and slow.line.contains("faster"),
 		"a check-in can ask for more speed while Llem moves slowly")
 	_tick(slow, 0.5, 0.95)
@@ -207,13 +324,13 @@ func _test_recovery_feedback() -> void:
 	_check(proactive.advice == Encounter.Advice.FASTER, "Aia can volunteer the speed request")
 	var still := Encounter.new()
 	still.check_in()
-	_tick(still, 0.9)
-	_check(still.advice == Encounter.Advice.NONE, "stillness alone leaves room to pause")
+	_until_answer(still)
+	_check(still.advice == Encounter.Advice.NONE, "stillness alone does not trigger a speed request")
 
 	var alignment := Encounter.new()
 	var report := EncounterReport.new()
 	var motion := Motion.new()
-	_tick(alignment, 1.25, 0.38, 0.77)
+	_tick(alignment, 1.95, 0.38, 0.77)
 	_tick(alignment, 0.60, 0.38, 0.53, 0.10)
 	_check(alignment.phase == Encounter.Phase.ACTIVE and alignment.alignment_confirmed_at == -INF,
 		"a correction needs time inside the alignment band")
@@ -228,9 +345,12 @@ func _test_recovery_feedback() -> void:
 
 	var requested := Encounter.new()
 	requested.check_in()
-	_tick(requested, 0.85, 0.38, 0.77)
+	_until_answer(requested, 0.38, 0.77)
 	_check(requested.advice == Encounter.Advice.DEPTH, "a check-in can request alignment before a sustained miss")
 	_tick(requested, 0.80, 0.38, 0.53, 0.10)
+	_check(requested.request == Encounter.Advice.NONE and requested.line.contains("shallower"),
+		"an immediate correction is registered without interrupting Aia")
+	_tick(requested, 1.60, 0.38, 0.53, 0.10)
 	_check(requested.line == "That feels better.", "Aia can acknowledge a correction to her specific advice")
 
 	var strokes := Encounter.new()
@@ -245,13 +365,13 @@ func _test_disengagement() -> void:
 	_tick(opening, 0.90, 0.98, 0.01, -Motion.TURN_LIMIT, Vector2.ZERO, 0.72)
 	_check(opening.phase == Encounter.Phase.ACTIVE, "a fast full pullback at the opening leaves contact active")
 	opening.check_in()
-	_tick(opening, 0.85, 0.38, 0.01)
+	_until_answer(opening, 0.38, 0.01)
 	_check(opening.phase == Encounter.Phase.ACTIVE and opening.line.contains("deeper"),
 		"shallow movement is available for preference feedback")
 
 	var encounter := Encounter.new()
 	encounter.age = 312.0
-	encounter.partner_paused = true
+	encounter._moving_time = 200.0
 	encounter.finish_committed = true
 	encounter.arousal = 0.84
 	_check(not encounter.request_rejoin(), "the rejoin button acts only after disengagement")
@@ -269,22 +389,23 @@ func _test_disengagement() -> void:
 	_check(encounter.request_rejoin() and not encounter.request_rejoin(), "one button press sends a single rejoin invitation")
 	_tick(encounter, 0.65, 0.6)
 	_check(encounter.phase == Encounter.Phase.REJOIN_INVITATION, "the encounter waits for Aia’s reply")
-	_tick(encounter, 0.55)
+	_until_answer(encounter)
 	_check(encounter.phase == Encounter.Phase.ACTIVE and encounter.line.begins_with("Yes")
-		and is_equal_approx(encounter.alignment_fit(), 1.0) and encounter.preferred_depth() == Encounter.RESUME_DEPTH,
+		and is_equal_approx(encounter.alignment_fit(), 1.0) and encounter.preferred_depth() == Encounter.LATER_DEPTH,
 		"Aia’s agreement restores contact at her current alignment")
 
 
 func _test_partner_touches() -> void:
 	var touch := Encounter.new()
 	touch.check_in()
-	_tick(touch, 0.9, 0.42, 0.88)
+	_until_answer(touch, 0.42, 0.88)
 	_check(touch.line.contains("shallower"), "a check-in can respond to depth")
 	touch.check_in()
-	_tick(touch, 0.9, 0.42, 0.52, -0.29)
+	_until_answer(touch, 0.42, 0.52, -0.29)
 	_check(touch.line.contains("to your right"), "a check-in can respond to yaw")
 
 	touch.affirm()
+	_tick(touch, touch.speech_until + 0.30 - touch.age, 0.38)
 	_check(touch.speaker == Encounter.Speaker.LLEM and touch.line.contains("like being close"),
 		"affirmation gives a spoken positive line")
 	var affirmation := touch.line
@@ -292,9 +413,9 @@ func _test_partner_touches() -> void:
 	_tick(touch, 0.18, 0.38)
 	_check(touch.kiss_weight() > 0.0 and not touch.kiss(), "the active kiss animation runs to completion")
 	_tick(touch, 4.2)
-	_check(touch.kiss_weight() == 0.0 and touch.phase == Encounter.Phase.REST,
-		"the kiss resolves and still sticks enter rest")
-	_check(not touch.kiss() and touch.phase == Encounter.Phase.REST, "Kiss cannot resume paused contact")
+	_check(touch.kiss_weight() == 0.0 and touch.phase == Encounter.Phase.ACTIVE,
+		"the kiss resolves and contact stays active")
+	_check(touch.kiss(), "Kiss is still available while the sticks are stationary")
 
 	var hands := Encounter.new()
 	hands.cycle_hand(0)
@@ -304,9 +425,9 @@ func _test_partner_touches() -> void:
 	hands.cycle_hand(1)
 	hands.cycle_hand(1)
 	_check(hands.joined == [false, false], "offering a palm waits for acceptance")
-	_tick(hands, 0.95, 0.0, 0.5, 0.0, Vector2(0.25, 0.16))
+	_tick(hands, 4.5, 0.34, 0.5, 0.0, Vector2(0.25, 0.16))
 	_check(hands.joined == [true, true], "Aia can accept each hand independently")
-	_tick(hands, 1.5, 0.34, 0.5, 0.0, Vector2(0.28, 0.14))
+	_tick(hands, 2.25, 0.34, 0.5, 0.0, Vector2(0.28, 0.14))
 	_check(hands.line.contains("firmer with your right hand"),
 		"Aia volunteers a request for firmer pressure on a specific hand")
 	_tick(hands, 3.35, 0.34, 0.5, 0.0, Vector2(0.63, 0.42))
@@ -320,12 +441,11 @@ func _test_partner_touches() -> void:
 		"excess right pressure releases the right hand without regrasping the left")
 
 	var placement := Encounter.new()
-	_tick(placement, 17.1)
-	placement.check_in()
-	_tick(placement, 1.2)
-	_tick(placement, 2.85, 0.33)
+	_tick(placement, 14.5, 0.45)
+	_tick(placement, 11.0, 0.30)
 	_check(placement.line.contains("wider on your right"), "Aia volunteers a specific hand placement")
 	placement.cycle_hand(1)
+	_tick(placement, 2.90, 0.33)
 	_check(placement.line.contains("more room"), "Aia responds to a wider brace")
 
 
@@ -351,13 +471,19 @@ func _test_controls() -> void:
 	for frame in 270:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
 	game.set_physics_process(true)
-	_check(game.encounter.phase == Encounter.Phase.REST, "still sticks pause the normal scene")
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE, "still sticks never freeze the scene")
+	var held_depth := game.motion.depth()
+	_key(KEY_DOWN, true)
+	await _frames(4)
+	_key(KEY_DOWN, false)
+	_check(game.motion.depth() < held_depth, "a new stroke works immediately without a face button")
 	_key(KEY_SPACE, true)
 	await _frames(3)
 	_key(KEY_SPACE, false)
-	_check(game.encounter.phase == Encounter.Phase.INVITATION, "Space requests a resume")
-	await _frames(72)
-	_check(game.encounter.phase == Encounter.Phase.ACTIVE, "invitation is answered in the normal scene")
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.encounter._prompt == Encounter.Prompt.CHECK_IN,
+		"Space checks in while control remains live")
+	await _frames(228)
+	_check(game.encounter.speaker == Encounter.Speaker.AIA, "the check-in gets a spoken answer")
 	_key(KEY_R, true)
 	await _frames(3)
 	_key(KEY_R, false)
@@ -372,6 +498,8 @@ func _test_controls() -> void:
 	_joy_button(JOY_BUTTON_A, true)
 	await _frames(3)
 	_joy_button(JOY_BUTTON_A, false)
+	_check(game.encounter.waiting_to_speak(), "A/Cross schedules a check-in during the opening")
+	await _frames(139)
 	_check(game.encounter.speaker == Encounter.Speaker.LLEM, "A/Cross checks in")
 	_joy_button(JOY_BUTTON_B, true)
 	await _frames(52)
@@ -398,6 +526,7 @@ func _test_controls() -> void:
 	_joy_button(JOY_BUTTON_X, true)
 	await _frames(3)
 	_joy_button(JOY_BUTTON_X, false)
+	await _frames(113)
 	_check(game.encounter.speaker == Encounter.Speaker.LLEM and game.encounter.line.contains("close"),
 		"X/Square says something kind")
 	await _frames(56)
@@ -421,8 +550,7 @@ func _test_rejoin_controls() -> void:
 		"the original opening pullback reaches full travel without slipping")
 	game.restart()
 	game.encounter.age = 312.0
-	game.encounter.partner_paused = true
-	game.encounter.partner_agreed = true
+	game.encounter._moving_time = 280.0
 	game.encounter.finish_committed = true
 	game.encounter.arousal = 0.84
 	for frame in 64:
@@ -430,6 +558,15 @@ func _test_rejoin_controls() -> void:
 	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.motion.offset.y > 0.11 and game.motion.yaw > 0.40,
 		"combined side shift, lift and full yaw remain active even with late arousal")
 	game.motion.reset()
+	for frame in 44:
+		game.step(DT, Vector2.ZERO, Vector2.DOWN)
+	_check(game.encounter.phase == Encounter.Phase.DISENGAGED, "tilt reaches the same late slip boundary as a sweep")
+	game.restart()
+	game.encounter.age = 312.0
+	game.encounter._moving_time = 280.0
+	game.encounter.finish_committed = true
+	game.encounter.arousal = 0.84
+	game.motion.mode = Motion.Mode.SWEEP
 	game.motion.align_to(0.33, game.encounter.preferred_yaw())
 	for frame in 15:
 		_joy_axis(JOY_AXIS_RIGHT_Y, frame / 14.0)
@@ -440,7 +577,7 @@ func _test_rejoin_controls() -> void:
 		"a fast late gamepad pullback separates the figures in the playable scene")
 	await _tap_joy(JOY_BUTTON_B)
 	_check(game.encounter.phase == Encounter.Phase.REJOIN_INVITATION, "B/Circle sends the invitation after disengagement")
-	await _frames(86)
+	await _frames(231)
 	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.stage._separation < 0.4
 		and is_equal_approx(game.motion.depth(), game.encounter.preferred_depth())
 		and is_equal_approx(game.motion.yaw, game.encounter.preferred_yaw()), "rejoining resets the playable pose to Aia’s preference")
@@ -453,7 +590,7 @@ func _test_rejoin_controls() -> void:
 	await _frames(3)
 	_key(KEY_J, false)
 	_check(game.encounter.phase == Encounter.Phase.REJOIN_INVITATION, "J sends the same rejoin invitation")
-	await _frames(72)
+	await _frames(240)
 	var report := game._report.snapshot("test", game.encounter.age)
 	var summary: Dictionary = report["summary"]
 	var slips: Array = report["events"].filter(func(event: Dictionary) -> bool: return event["type"] == "disengaged")
@@ -477,7 +614,7 @@ func _test_playable_arc() -> void:
 	for frame in 1030:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
 	game.encounter.check_in()
-	for frame in 72:
+	for frame in 100:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
 	game.encounter.cycle_hand(1)
 	var played := false
@@ -490,8 +627,8 @@ func _test_playable_arc() -> void:
 	_check(played, "a comfortable analog playthrough reaches the audible partner cue")
 	for frame in 270:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
-	_check(game.encounter.phase == Encounter.Phase.REST and not game._climax_audio.playing,
-		"the native scene stops the cue when still sticks enter rest")
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE and not game._climax_audio.playing,
+		"the native cue ends without a pause")
 	game.queue_free()
 	await process_frame
 
@@ -534,6 +671,9 @@ func _test_title_and_rig() -> void:
 	await _tap_joy(JOY_BUTTON_DPAD_DOWN)
 	await _tap_joy(JOY_BUTTON_A)
 	_check(title.page == Title.Page.CONTROLS, "the gamepad opens the steering and controls guide")
+	var steering := root.gui_get_focus_owner() as OptionButton
+	_check(steering != null and steering.selected == Motion.Mode.TILT, "tilt is the default steering style")
+	_select_option(steering, Motion.Mode.SWEEP)
 	await _tap_joy(JOY_BUTTON_B)
 	await _tap_joy(JOY_BUTTON_DPAD_DOWN)
 	await _tap_joy(JOY_BUTTON_A)
@@ -549,6 +689,7 @@ func _test_title_and_rig() -> void:
 	await _tap_joy(JOY_BUTTON_A)
 	await _tap_joy(JOY_BUTTON_A)
 	_check(not title.visible and game.stage.visible, "Begin scene starts gameplay from the consent card")
+	_check(game.motion.mode == Motion.Mode.SWEEP and game.hud.pad, "the menu steering selection and pad prompts reach the scene")
 	_check(game.stage.aia._skin.albedo_color == Appearance.SKIN_COLORS[5]
 		and game.stage.aia._hair.albedo_color == Appearance.HAIR_COLORS[4]
 		and game.stage.aia._hair_styles[1].visible,
@@ -576,7 +717,7 @@ func _test_title_and_rig() -> void:
 	for hand in 2:
 		game.encounter.cycle_hand(hand)
 		game.encounter.cycle_hand(hand)
-	for frame in 91:
+	for frame in 275:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
 	_check(game.encounter.joined == [true, true], "both hand offers reach the joined pose")
 	for hand in 2:
@@ -645,8 +786,8 @@ func _test_aia_touch(game: Main) -> void:
 				"Aia can rest hand %d on Llem’s arm in placement %d" % [hand, pattern])
 	for frame in 447:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
-	_check(game.encounter.phase == Encounter.Phase.REST and game.stage._body_touch[0] < 0.01
-		and game.stage._body_touch[1] < 0.01, "Aia withdraws both touches during a pause")
+	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.stage._body_touch[0] > 0.98
+		and game.stage._body_touch[1] > 0.98, "stillness preserves both touches")
 
 
 func _tap_joy(button: JoyButton) -> void:
@@ -682,6 +823,16 @@ func _joy_axis(axis: JoyAxis, value: float) -> void:
 	event.axis = axis
 	event.axis_value = value
 	Input.parse_input_event(event)
+
+
+func _until_answer(encounter: Encounter, pace: float = 0.0, depth: float = 0.5,
+		angle: float = 0.0) -> void:
+	var deadline := encounter.age + 8.0
+	for frame in 480:
+		if encounter._prompt == Encounter.Prompt.NONE:
+			break
+		encounter.advance(DT, pace, depth, angle)
+	_check(encounter.age < deadline and encounter._prompt == Encounter.Prompt.NONE, "a voiced exchange finishes in time")
 
 
 func _tick(encounter: Encounter, seconds: float, pace: float = 0.0, depth: float = 0.5,

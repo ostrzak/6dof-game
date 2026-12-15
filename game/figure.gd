@@ -65,6 +65,10 @@ var _knees: Array[MeshInstance3D] = []
 var _feet: Array[MeshInstance3D] = []
 var _lids: Array[MeshInstance3D] = []
 var _eyes: Array[MeshInstance3D] = []
+var _brows: Array[MeshInstance3D] = []
+var _smile: Array[MeshInstance3D] = []
+var _mouth: MeshInstance3D
+var _lip: MeshInstance3D
 var _irises: Array[MeshInstance3D] = []
 var _hair_styles: Array[Node3D] = []
 var _upper := false
@@ -159,13 +163,30 @@ func pose_body(hips: Vector3, shoulders: Vector3, skull: Vector3, gaze: Vector3,
 	var depth := 0.158 if _upper else 0.133
 	var torso_right := -right if face_down else right
 	Shapes.between(torso, hips, shoulders, width * _weight, depth * _weight, torso_right)
-	Shapes.between(neck, shoulders, skull, 0.090 * _weight, 0.089 * _weight, right)
+	Shapes.between(neck, shoulders, skull, 0.079 * _weight, 0.074 * _weight, right)
 	head.transform = Transform3D(Basis.looking_at(gaze, head_up, true), skull)
 	head.scale = Vector3.ONE * lerpf(1.0, _weight, 0.26)
 	for index in _eyes.size():
-		_eyes[index].visible = eye_open > 0.57
+		var opening := clampf(eye_open, 0.03, 1.0)
+		_eyes[index].scale.y = 0.009 * opening
+		_irises[index].scale.y = 0.008 * opening
+		_eyes[index].visible = opening > 0.26
 		_irises[index].visible = _eyes[index].visible
-		_lids[index].visible = eye_open <= 0.57
+		_lids[index].visible = not _eyes[index].visible
+
+
+func expression(soften: float, tension: float, mouth: float, look_side: float) -> void:
+	var lift := soften * 0.009 - tension * 0.004
+	_lip.position.y = -0.069 - mouth * 0.010
+	_mouth.scale = Vector3(0.026 + soften * 0.004 - mouth * 0.008, 0.002 + 0.012 * mouth, 0.007)
+	_mouth.position.y = -0.064 - mouth * 0.006
+	for index in 2:
+		var side := -1.0 if index == 0 else 1.0
+		_smile[index].position.y = -0.063 + lift * 0.50
+		_smile[index].rotation.z = side * lift * 30.0
+		_brows[index].rotation.z = side * (-0.12 - 0.35 * tension + 0.11 * soften)
+		_brows[index].position.y = 0.041 + tension * 0.009 + soften * 0.003
+		_irises[index].position.x = side * 0.045 + look_side * 0.008
 
 
 func pose_penis(contact: Vector3, separation: float) -> void:
@@ -188,7 +209,7 @@ func pose_arm(index: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3,
 	_shoulders[index].position = shoulder.lerp(elbow, 0.11)
 	_shoulders[index].scale = Vector3(0.82, 0.89, 0.76) * width
 	_elbows[index].position = elbow
-	var joint_width := 0.058 if _upper else 0.046
+	var joint_width := 0.066 if _upper else 0.053
 	_elbows[index].scale = Vector3.ONE * joint_width * _weight
 	var hand_scale := lerpf(1.0, _weight, 0.38)
 	Shapes.between(_hands[index], wrist, fingertips, 0.052 * hand_scale, 0.035 * hand_scale, hand_right)
@@ -275,12 +296,15 @@ func _build_head() -> void:
 		_irises.append(Shapes.ball(head, eye_point + Vector3(-0.002, 0.0, 0.008),
 			Vector3(0.007, 0.007, 0.0035), iris))
 		_lids.append(Shapes.ball(head, eye_point + Vector3(0.0, 0.0, 0.009), Vector3(0.019, 0.003, 0.0038), _lid))
-		Shapes.ball(head, eye_point + Vector3(0.0, 0.023, 0.001),
-			Vector3(0.026, 0.004, 0.007), _lid).rotation.z = side * -0.14
+		_brows.append(Shapes.ball(head, eye_point + Vector3(0.0, 0.023, 0.001),
+			Vector3(0.026, 0.005, 0.008), _lid))
+		_smile.append(Shapes.ball(head, Vector3(side * 0.016, -0.063, 0.108),
+			Vector3(0.019, 0.004, 0.008), _lips))
 
 	Shapes.ball(head, Vector3(0.0, 0.004, 0.115), Vector3(0.017, 0.032, 0.018), _skin)
 	Shapes.ball(head, Vector3(0.0, -0.022, 0.126), Vector3(0.021, 0.015, 0.018), _skin)
-	Shapes.ball(head, Vector3(0.0, -0.065, 0.106), Vector3(0.029, 0.007, 0.009), _lips)
+	_lip = Shapes.ball(head, Vector3(0.0, -0.069, 0.106), Vector3(0.026, 0.006, 0.008), _lips)
+	_mouth = Shapes.ball(head, Vector3(0.0, -0.064, 0.111), Vector3(0.024, 0.002, 0.007), iris)
 
 
 func _build_hair(width: float) -> void:

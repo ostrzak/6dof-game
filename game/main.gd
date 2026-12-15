@@ -6,6 +6,7 @@ const Stage := preload("res://game/stage.gd")
 const Hud := preload("res://game/hud.gd")
 const Title := preload("res://game/title.gd")
 const EncounterReport := preload("res://game/encounter_report.gd")
+const Speech := preload("res://game/speech.gd")
 const Voiceover := preload("res://game/voiceover.gd")
 const PEAK_BREATH := preload("res://assets/aia-breath.wav")
 
@@ -35,6 +36,7 @@ var _report: EncounterReport
 
 
 func _ready() -> void:
+	Input.set_use_accumulated_input(false)
 	add_child(stage)
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
@@ -43,7 +45,7 @@ func _ready() -> void:
 	title.start_requested.connect(begin)
 	hud.title_requested.connect(show_title)
 	add_child(_voiceover)
-	var release := Voiceover.clip("aia_release")
+	var release := Speech.clip("aia_release")
 	_climax_audio.stream = release if release != null else PEAK_BREATH
 	_climax_audio.volume_db = -6.0
 	add_child(_climax_audio)
@@ -55,7 +57,9 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventJoypadMotion:
+	if event is InputEventKey and event.pressed:
+		hud.pad = false
+	elif event is InputEventJoypadMotion:
 		var is_stick: bool = event.axis <= JOY_AXIS_RIGHT_Y
 		if absf(event.axis_value) > Motion.DEADZONE and (is_stick or event.axis_value > 0.0):
 			_set_pad(event.device)
@@ -80,15 +84,10 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if Input.is_action_just_pressed("check_in"):
-		var action := "resume_invitation" if encounter.phase == Encounter.Phase.REST else "check_in"
-		var revision := encounter.dialogue_revision
-		encounter.check_in()
-		if encounter.dialogue_revision != revision:
-			_record_action(action)
+		if encounter.check_in():
+			_record_action("check_in")
 	elif Input.is_action_just_pressed("affirm"):
-		var revision := encounter.dialogue_revision
-		encounter.affirm()
-		if encounter.dialogue_revision != revision:
+		if encounter.affirm():
 			_record_action("kind_words")
 	elif Input.is_action_just_pressed("kiss"):
 		if encounter.kiss():
@@ -140,13 +139,16 @@ func step(delta: float, left: Vector2, right: Vector2, left_keys: Vector2 = Vect
 	if was_active and not active:
 		motion.reset()
 		motion.step(delta, left, right, Vector2.ZERO, Vector2.ZERO, false)
-	stage.pose(delta, motion, encounter, _grip)
-	hud.display(encounter)
 	_update_audio(active)
+	var actor := Vector2.RIGHT if _voiceover.who == Encounter.Speaker.AIA else Vector2.DOWN
+	stage.pose(delta, motion, encounter, _grip, actor * _voiceover.mouth, actor * _voiceover.breath)
+	hud.display(encounter)
 	_update_rumble(delta)
 
 
 func begin() -> void:
+	motion.mode = title.steering
+	hud.steering = motion.mode
 	stage.aia.apply_appearance(title.appearances[0])
 	stage.llem.apply_appearance(title.appearances[1])
 	title.hide()
@@ -185,6 +187,7 @@ func restart() -> void:
 
 
 func _exit_tree() -> void:
+	_stop_rumble()
 	_voiceover.clear_voice()
 	_climax_audio.stop()
 	_save_report("closed")
@@ -255,9 +258,12 @@ func _joy_changed(device: int, connected: bool) -> void:
 
 
 func _set_pad(device: int) -> void:
+	hud.pad = device >= 0
 	if _pad != device:
 		_stop_rumble()
 		_pad = device
+		var device_name := Input.get_joy_name(device).to_lower() if device >= 0 else ""
+		hud.playstation = "playstation" in device_name or "dualshock" in device_name or "dualsense" in device_name or "ps4" in device_name or "ps5" in device_name
 		_hold = 0.0
 		_restart_latched = false
 		motion.prime_sticks()
@@ -266,9 +272,9 @@ func _set_pad(device: int) -> void:
 func _update_audio(active: bool) -> void:
 	if encounter.climax_at > _played_climax_at:
 		_played_climax_at = encounter.climax_at
-		if active:
+		if active and _focused:
 			_climax_audio.play()
-	if not active and _climax_audio.playing:
+	if _climax_audio.playing and not encounter.peak_active():
 		_climax_audio.stop()
 	if _focused:
 		_voiceover.present(encounter, _climax_audio.playing)

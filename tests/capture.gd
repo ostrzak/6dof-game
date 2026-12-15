@@ -34,19 +34,20 @@ func _run() -> void:
 	game.title._show_page(Title.Page.CONSENT)
 	await _capture(output.path_join("consent.png"))
 	game.begin()
+	game.hud.pad = true
 	game.stage._touch_pose = 2
 	for frame in 240:
-		var stroke := sin(frame * DT * TAU * 0.76) * 0.73
+		var stroke := sin(frame * DT * TAU * 0.76) * 0.50
 		game.step(DT, Vector2(0.0, -0.08), Vector2(0.0, stroke))
 	game.encounter.check_in()
-	for frame in 51:
-		game.step(DT, Vector2.ZERO, Vector2(0.0, sin(frame * DT * TAU * 0.78) * 0.78))
+	for frame in 135:
+		game.step(DT, Vector2.ZERO, Vector2(0.0, sin(frame * DT * TAU * 0.76) * 0.5))
 	await _capture(output.path_join("aia-reaches.png"))
 
 	while game.encounter.age < 14.95:
-		var stroke := sin(game.encounter.age * TAU * 0.76) * 0.62
+		var stroke := sin(game.encounter.age * TAU * 0.76) * 0.54
 		game.step(DT, Vector2.ZERO, Vector2(0.0, stroke))
-	await _capture(output.path_join("partner-pause.png"))
+	await _capture(output.path_join("partner-feedback.png"))
 
 	while game.encounter.age < Encounter.LENGTH:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
@@ -57,7 +58,7 @@ func _run() -> void:
 	game.restart()
 	game.encounter.cycle_hand(0)
 	game.encounter.cycle_hand(0)
-	for frame in 154:
+	for frame in 430:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0.16, 0.0))
 	await _capture(output.path_join("hand-hold.png"))
 	quit(1 if _failed else 0)

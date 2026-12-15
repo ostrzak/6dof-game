@@ -2,19 +2,24 @@ extends Control
 
 signal start_requested
 
+const Motion := preload("res://game/motion.gd")
 const Appearance := preload("res://game/appearance.gd")
 const LearningLinks := preload("res://game/learning_links.gd")
 const MenuStyle := preload("res://game/menu_style.gd")
 const SERIF := preload("res://assets/NotoSerif-Regular.ttf")
+const TOGETHER := preload("res://assets/together.svg")
 const BOLD := preload("res://assets/NotoSans-Bold.ttf")
-const INTRO := "Porn often portrays sex with an intensity that can border on aggression. Partnered sex can be energetic and intimate. Give each other room to share feelings and say what you want."
-const STEERING := "Sweep a stick away from centre to move. A faster sweep moves faster. Let the stick settle, then sweep in the opposite direction to reverse."
+const INTRO := "Porn can make sex look intense, even aggressive. Sex can be energetic and tender. Listen to each other and talk about what feels good."
+const STEERING := [
+	"Tilt lightly for slow movement. Hold to keep moving, then release to stop. Try rocking the right stick gently up and down.",
+	"Sweep out to move. A quicker sweep moves faster. Hold still or release to stop. Sweep the other way to come back.",
+]
 const CONTROLS := [
 	["Lift or lower  /  turn", "Left stick", "W/S  /  A/D"],
 	["Shift sideways  /  change depth", "Right stick", "Arrow keys"],
 	["Move the left  /  right hand", "LB/RB  ·  L1/R1", "Z/C"],
 	["Change left  /  right hand pressure", "LT/RT  ·  L2/R2", "Tap Q/E"],
-	["Ask or invite Aia to continue", "A  ·  Cross", "Space"],
+	["Check in with Aia", "A  ·  Cross", "Space"],
 	["Say something kind", "X  ·  Square", "F"],
 	["Kiss", "Y  ·  Triangle", "K"],
 	["Ask to rejoin after slipping out", "B  ·  Circle", "J"],
@@ -31,6 +36,7 @@ enum Field { SKIN, STYLE, COLOR, WEIGHT }
 
 var appearances: Array[Appearance] = [Appearance.new(false), Appearance.new(true)]
 var page := Page.MENU
+var steering := Motion.Mode.TILT
 
 var _layout := Control.new()
 var _pages: Array[Control] = []
@@ -87,18 +93,22 @@ func _center() -> void:
 
 func _build_menu() -> void:
 	var panel := _new_page()
-	var title := _label(panel, "Sex degrees\nof freedom", Rect2(72, 131, 610, 190),
-		74, MenuStyle.INK, SERIF)
+	var artwork := TextureRect.new()
+	artwork.texture = TOGETHER
+	artwork.position = Vector2(510, 0)
+	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(artwork)
+	var title := _label(panel, "Sex degrees\nof freedom", Rect2(73, 37, 540, 181),
+		68, MenuStyle.INK, SERIF)
 	title.add_theme_constant_override("line_spacing", -7)
-	var intro := _label(panel, INTRO, Rect2(76, 353, 504, 154), 22, MenuStyle.MUTED, MenuStyle.FONT, true)
-	intro.add_theme_constant_override("line_spacing", 6)
+	var intro := _label(panel, INTRO, Rect2(78, 239, 467, 124), 19, MenuStyle.MUTED, MenuStyle.FONT, true)
+	intro.add_theme_constant_override("line_spacing", 4)
 
-	_panel(panel, Rect2(722, 130, 464, 431))
 	for words in ["Start scene", "Appearance", "Controls", "Useful links"]:
 		var index := _menu_buttons.size()
-		var button := _button(panel, words, Rect2(759, 165 + index * 75, 390, 58))
+		var button := _button(panel, words, Rect2(77, 382 + index * 61, 425, 49))
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.add_theme_font_size_override("font_size", 21)
+		button.add_theme_font_size_override("font_size", 19)
 		_menu_buttons.append(button)
 
 	var start := _menu_buttons[0]
@@ -115,7 +125,7 @@ func _build_menu() -> void:
 	_wire_vertical(_menu_buttons)
 	_entry_focus.append(start)
 	_label(panel, "D-pad or arrows to move  ·  A or Enter to select",
-		Rect2(758, 491, 391, 30), 14, MenuStyle.MUTED)
+		Rect2(78, 642, 440, 30), 14, MenuStyle.MUTED)
 
 
 func _build_appearance() -> void:
@@ -162,9 +172,14 @@ func _build_appearance() -> void:
 func _build_controls() -> void:
 	var panel := _new_page()
 	var back := _header(panel, "Controls")
-	_entry_focus.append(back)
-	var intro := _label(panel, STEERING, Rect2(72, 131, 1100, 60), 21, MenuStyle.INK, MenuStyle.FONT, true)
+	var mode := _option(panel, ["Tilt to move", "Sweep to move"], Rect2(69, 139, 232, 46))
+	_entry_focus.append(mode)
+	_wire_vertical([mode, back])
+	var intro := _label(panel, STEERING[steering], Rect2(331, 132, 877, 67), 19, MenuStyle.INK, MenuStyle.FONT, true)
 	intro.add_theme_constant_override("line_spacing", 4)
+	mode.item_selected.connect(func(index: int) -> void:
+		steering = index as Motion.Mode
+		intro.text = STEERING[steering])
 	_panel(panel, Rect2(66, 207, 1146, 408))
 	_label(panel, "Action", Rect2(95, 220, 482, 34), 16, MenuStyle.ACCENT, BOLD)
 	_label(panel, "Controller", Rect2(607, 220, 293, 34), 16, MenuStyle.ACCENT, BOLD)
@@ -177,7 +192,7 @@ func _build_controls() -> void:
 		_label(panel, row[0], Rect2(95, y, 493, 30), 17, MenuStyle.INK)
 		_label(panel, row[1], Rect2(607, y, 320, 30), 17, MenuStyle.INK)
 		_label(panel, row[2], Rect2(958, y, 230, 30), 17, MenuStyle.INK)
-	var tip := "About four seconds of still sticks pauses contact. Ask and wait for Aia’s reply to continue."
+	var tip := "Release to stop moving. Start again whenever you like. Aia’s requests leave you in control."
 	_label(panel, tip, Rect2(72, 617, 1080, 36), 17, MenuStyle.MUTED)
 
 
@@ -207,7 +222,7 @@ func _build_consent() -> void:
 		Rect2(343, 253, 586, 58), 21, MenuStyle.INK, MenuStyle.FONT, true)
 	_label(page_control, "Consent is mutual and can change at any time. Either person can pause or stop.",
 		Rect2(343, 327, 586, 62), 21, MenuStyle.MUTED, MenuStyle.FONT, true)
-	_label(page_control, "After a pause, give each other space. Ask before resuming and wait for a clear yes.",
+	_label(page_control, "Listen to what your partner says. If you’re unsure, stop and check in. Respect the answer.",
 		Rect2(343, 405, 586, 62), 21, MenuStyle.MUTED, MenuStyle.FONT, true)
 	var begin_button := _button(page_control, "Begin scene", Rect2(343, 511, 175, 47))
 	var back := _button(page_control, "Back", Rect2(535, 511, 125, 47))

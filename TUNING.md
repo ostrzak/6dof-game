@@ -1,37 +1,51 @@
 # Encounter tuning
 
-The scene runs for 324 seconds of elapsed time after Begin scene, including pauses. The measurement used for that clock is the 5.4-minute median from penetration to ejaculation in the five-country stopwatch study. [Waldinger et al., 2005](https://pubmed.ncbi.nlm.nih.gov/16422843/)
+The scene clock runs for 324 seconds after Begin scene. This uses the 5.4-minute median in [Waldinger et al., 2005](https://pubmed.ncbi.nlm.nih.gov/16422843/). It is a fixed prototype duration. All steering, feedback, and character preferences below are game design choices. They are specific to these fictional characters.
 
-## Movement and fit
+## Steering
 
-The pose is the missionary position. Aia’s target switches when she agrees to resume after her scheduled pause. Her resting hand-placement pattern is randomized when the scene starts over.
+Both modes use a 0.135 per-axis deadzone, with the remaining travel rescaled to 0–1. All displacement is integrated in one frame fixed to the starting centre. X, Y, Z have half-ranges of 0.20, 0.13, 0.26 model units. Yaw has a separate ±π/7 limit. The current yaw rotates the local displacement into world space once for display. A turn alone cannot change depth, generate outward speed or move either travel limit.
 
-| Parameter | Opening | After Aia agrees to resume |
-| --- | ---: | ---: |
-| Preferred depth on a 0–1 scale | 0.53 | 0.43 |
-| Preferred yaw relative to centre | +0.10 rad (+5.7°) | −0.08 rad (−4.6°) |
+The position target is clamped before smoothing. Each tick moves the pose by a fraction `1 − exp(−34 × dt)` of the remaining distance, reaching 90% in about 68 ms. The rendered pose uses that result directly. The player can reverse immediately.
 
-- Depth is `clamp(0.5 − yaw-local fore/aft offset / 0.52, 0, 1)`. The rig limits yaw to ±π/7, or about ±25.7°.
-- Raw pace is translation speed plus 0.035 model units per radian of yaw change, divided by 0.48 and capped at 1. The model tracks that value at 2.8 pace units per second. Lift and lateral movement contribute to translation speed.
-- Depth fit is `1 − smoothstep(0.14, 0.38, absolute depth error)`. Yaw fit is `1 − smoothstep(0.18, 0.49, absolute yaw error in radians)`. Alignment fit is the smaller of those scores.
-- Relaxed movement requires pace from 0.12 through 0.72, alignment fit above 0.63, comfortable pressure on any joined hands, and space for Aia’s right shoulder after her pause. That alignment cutoff allows about 0.239 depth error and 0.308 rad (17.6°) of yaw error. Aia’s animated breathing runs independently of the movement judge.
-- Aia’s comfort moves toward 0.90 with relaxed movement. Otherwise its target falls from 0.70 to 0.21 as pace rises through 0.72–1.00. Alignment caps that target from 0.27 to 0.96, and grip or shoulder-space issues cap it at 0.64. Active comfort moves at 0.52 per second. While resting it moves toward 0.54 at 0.65 per second.
-- The breath cue can play once after Aia has agreed to resume, at elapsed time 28 seconds or later. A run needs six accumulated seconds of relaxed movement. An out-of-range second spends 0.38 seconds of that credit. A pause resets it.
-- Aia requests a pause at 14 seconds and gives herself at least 2.8 seconds to settle. Still-stick pauses use eight seconds of grace at the opening and four seconds after you move or resume. She answers a new invitation after 1.10 seconds.
-- Depth advice starts above +0.16 or below −0.19 from target. Turn advice starts above 0.21 rad (12°) of yaw error. Slow-down advice starts above 0.72 pace. Proactive advice follows about 1.28 seconds of strain once its cooldown permits. Strain rises for pace above 0.78, fit below 0.54, unsuitable grip pressure, or the right shoulder needing space.
-- Aia can ask for a faster pace while aligned and moving above 0.04 but below 0.12 pace. She volunteers the request after 1.35 continuous seconds at that pace once her dialogue cooldown permits. A correct response stays within 0.12–0.72.
-- “That feels better” follows 0.75 seconds continuously inside both the depth and yaw feedback ranges after an alignment request or at least 1.2 seconds outside either range. Aia waits for room to speak and allows at least 6.5 seconds between acknowledgements.
-- Contact is lost when depth reaches the outer 4% of travel, yaw-local outward speed is at least 0.32 model units per second, and Llem’s arousal is at least 0.80. Outward speed uses the smoothed velocity before the position clamp. The final arousal ramp can reach 0.80 in the last 13 seconds.
-- B / Circle or J sends a rejoin invitation after contact is lost. After Aia agrees, Llem returns to her current depth and yaw targets. The reply waits at least 1.10 seconds and respects her longer breathing break if it is in progress. The scene clock keeps running throughout.
-- Joined left-hand grip is comfortable from 0.22 to 0.55 and joined right-hand grip from 0.31 to 0.65. Aia releases at 0.76 left or 0.86 right. She considers hand offers after 0.86 seconds, with a comfort floor of 0.51 and pressure at or below the upper limit.
-- Llem’s arousal starts at 0.10. Above 0.16 pace it changes by `0.0117 × pace − 0.00185` per second, with pace-driven arousal capped at 0.76. Stillness recovers 0.00370 per second and rest recovers 0.00850 per second. Reaching 0.56 enables the final 45-second ramp. Controller rumble begins above 0.33 arousal during active contact.
+| Mapping | Lateral | Lift | Fore/aft | Yaw |
+| --- | ---: | ---: | ---: | ---: |
+| Tilt, units or radians per second at full deflection | 0.38 | 0.265 | 0.55 | 1.18 |
+| Sweep, units or radians per full outward gesture | 0.205 | 0.14 | 0.24 | 0.50 |
+| Keyboard, units or radians per second | 0.28 | 0.22 | 0.335 | 0.92 |
+
+Tilt adds a short onset from the increase in deflection, using 15% of sweep travel or 13% of sweep yaw. Steady tilt continues at the proportional rate. Sweep integrates only outward movement with a 0.018 return hysteresis against stick noise. Returning through centre adds no reverse motion. Stopping in either mode preserves the pose and hand placements. The next movement takes effect directly.
+
+## Movement and preferences
+
+- Depth is `clamp(0.5 − local_z / 0.52, 0, 1)`. Desired depth eases from 0.53 to 0.46 and desired yaw from +0.10 to −0.08 radians between 25 and 40 seconds of motion. Only the preferences change. The player’s position and limits remain fixed.
+- Raw pace is local translation speed plus 0.035 units per radian of yaw speed, divided by 0.48 and capped at 1. An exponential moving average with a 0.18-second time constant smooths reversals. Pace above 0.04 counts as moving. A second average of pace over 0.66 seconds measures the established rhythm. Spoken depth guidance follows depth with a 0.58-second time constant.
+- Depth fit is `1 − smoothstep(0.14, 0.38, absolute depth error)`. Yaw fit is `1 − smoothstep(0.18, 0.49, absolute yaw error in radians)`. Alignment fit is the smaller value.
+- Relaxed movement requires pace 0.12–0.72, fit above 0.63, comfortable pressure on any joined hands, and shoulder room. This allows about 0.239 depth error and 0.308 rad (17.6°) yaw error. Comfort follows a 0.90 target under these conditions. Otherwise it tends toward 0.70 to 0.21 depending on pace. Poor alignment and grip can further cap it. The model adjusts comfort by up to 0.52 per second.
+- Aia leans closer, follows fore/aft movement with a short delay, moves her hand along an arm, softens her eyes and nods on positive responses. She shifts back and looks away when strained. Her responses build over several frames, before the threshold for a spoken request.
+- Aia wants her right shoulder free after 23 seconds of motion. A wide brace or an offered palm gives her room. At the start of each run she picks one of three touch combinations. Accepted grips are comfortable at 0.22–0.55 left and 0.31–0.65 right. At 0.76 left or 0.86 right she releases that hand. Aia considers offers after the spoken question with a comfort floor of 0.51 and pressure at or below the upper limit.
+- The distinct breath cue can play once at elapsed time 28 seconds or later. It requires six accumulated seconds of relaxed movement, current positive movement, and a quiet opening in the conversation. Each second outside the relaxed range spends 0.38 seconds of that credit.
+
+## Dialogue and timing
+
+- A check-in samples conditions when Aia answers. Llem’s question waits for any ongoing line to finish. Aia answers 0.21–0.38 seconds after the recorded question ends. Expressions follow the current speaker. Speech takes priority over breaths. Slipping and the end of the scene interrupt the conversation.
+- Comfortable movement can prompt a short encouraging line after the opening, with later spontaneous reactions spaced 14–23 seconds apart. A kiss can elicit a response after the animation. Check-ins, kind words, feedback and confirmations each cycle through context-specific lines.
+- Aia can ask for a change after the first 13 seconds of movement and every 83 moving seconds thereafter, once the rhythm has settled. With rhythm at or above 0.32 she asks for 15% less speed. Otherwise she asks for 17% more. These requests last up to 17 seconds and never modify the controls.
+- Depth advice starts above +0.16 or below −0.19 from target. Turn advice starts above 0.21 rad (12°) of yaw error. Aia can ask to slow down above 0.72 rhythm or speed up after 1.35 seconds with pace above 0.04 and below 0.12. She can volunteer guidance after about 1.28 seconds of strain. Recurring misses can also prompt advice after a long quiet stretch. Repeated reminders generally wait at least 14 seconds.
+- A correction requires 0.75 seconds continuously in the requested range. Both position axes must settle before a spoken alignment confirmation. A sustained miss of 1.2 seconds can also lead to this confirmation, with a 6.5-second cooldown. Feedback can resolve while Aia is speaking. A later line acknowledges the adjustment if it still fits.
+- Stillness keeps the scene active. Aia can make one quiet remark after six seconds of stillness following movement. There is no timed break.
+
+## Rumble and loss of contact
+
+Llem’s arousal starts at 0.10. Above 0.16 pace it changes by `0.0117 × pace − 0.00185` per second, capped at 0.76. Stillness recovers 0.00370 per second and loss of contact recovers 0.00850 per second. Reaching 0.56 enables the final 45-second ramp. Controller rumble begins above 0.33 during active contact.
+
+A slip requires depth at or below 0.04, local outward speed of at least 0.32 and arousal at or above 0.80. Outward speed uses the uncapped command on the crossing tick and drops to zero at a stationary limit. B / Circle or J asks to rejoin. After a spoken agreement Llem returns to Aia’s current depth and yaw preferences.
 
 ## Local encounter reports
 
-Each finished, restarted, or closed run writes a JSON file in `user://encounter_reports/`. The schema is identified by `schema_version`. The report starts with the encounter clock, after the consent card.
+Finished, restarted, and closed runs write JSON files in `user://encounter_reports/`. Schema version 2 retains the original sample columns. `steering` identifies the selected mode.
 
-- **Samples** come roughly every 0.10 seconds. `sample_columns` names the fields for each row, including pose, yaw, depth, pace, targets, alignment, comfort, grip, joined hands, placements, and movement input.
-- **Events** include dialogue, phase transitions, check-ins, resume invitations, kind words, kisses, hand-placement changes, responses to actionable advice, alignment acknowledgements, and disengagements with the trigger pose, outward speed, and arousal. Rejoin events include the time since disengaging.
-- **Summary** includes active and paused time, comfortable movement time and its fraction of moving time, motion input while paused, mean active depth and yaw errors, movement distance, time below or above the pace range, time with unsuitable grip or right-hand placement, disengagements and time apart, resumption and rejoin agreements, and alignment acknowledgements. Schema version 2 keeps the original sample columns.
-- A request counts as resolved after 0.75 seconds continuously inside that request’s acceptable range during active contact. Response latency includes that hold time. A new request can supersede an earlier one. Repeated copies of an open request share its response timer.
-- Report measures describe observable responses to Aia. Check-ins, comfort, and response latency are available as independent quantities.
+- **Samples** appear roughly every 0.10 seconds. `sample_columns` names each field. Position is in world coordinates, while depth comes from local travel. Samples include pose, pace, targets, alignment, comfort, grips, joined hands, placements and movement input.
+- **Events** include dialogue with the established rhythm and any relative pace goal, check-ins, kind words, kisses, hand-placement changes, responses to advice, alignment confirmations and slips. A slip records the trigger pose, local outward speed and arousal. Rejoin events include time apart.
+- **Summary** includes active and moving time, comfortable movement time and fraction, mean active depth and yaw errors, travel, time outside the pace range, grip or shoulder-space issues, disengagements, time apart, rejoin agreements and response latency. The legacy paused fields only count time apart after a slip.
+- The encounter supplies the same correction outcome to the report and to the feedback logic. Latency includes the hold time. A new request may supersede an earlier one, a withdrawn offer can cancel hand advice and an optional rhythm change can expire. Repeated copies of an open request share its response timer.

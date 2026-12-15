@@ -6,7 +6,7 @@ const Main := preload("res://game/main.gd")
 const MAIN_SCENE := preload("res://game/main.tscn")
 const FAIR_SKIN := 0
 const DT := 1.0 / 60.0
-const SETTLED_PAUSE_FRAME := 18 * 60
+const SAMPLE_FRAME := 18 * 60
 
 
 func _initialize() -> void:
@@ -29,13 +29,13 @@ func _run() -> void:
 	llem.skin = FAIR_SKIN
 	game.begin()
 
-	for frame in SETTLED_PAUSE_FRAME:
+	for frame in SAMPLE_FRAME:
 		var stroke := sin(frame * DT * TAU * 0.76) * 0.62
 		game.step(DT, Vector2.ZERO, Vector2(0, stroke))
 
 	var camera := root.get_camera_3d()
-	if camera == null or not game.stage.is_ancestor_of(camera) or game.encounter.phase != Encounter.Phase.REST:
-		printerr("Expected the gameplay camera and the settled first pause.")
+	if camera == null or not game.stage.is_ancestor_of(camera) or game.encounter.phase != Encounter.Phase.ACTIVE:
+		printerr("Expected the gameplay camera and active motion.")
 		quit(1)
 		return
 

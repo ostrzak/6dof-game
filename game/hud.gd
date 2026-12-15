@@ -2,6 +2,7 @@ extends Control
 
 signal title_requested
 
+const Motion := preload("res://game/motion.gd")
 const Encounter := preload("res://game/encounter.gd")
 const MenuStyle := preload("res://game/menu_style.gd")
 const LearningLinks := preload("res://game/learning_links.gd")
@@ -15,6 +16,20 @@ const ACCENT := Color("#f6bc9d")
 const EDGE := Color("#7d5667")
 const PANEL := Color("#251a25e8")
 
+var pad := false:
+	set(value):
+		if pad != value:
+			pad = value
+			queue_redraw()
+var playstation := false:
+	set(value):
+		if playstation != value:
+			playstation = value
+			queue_redraw()
+var steering := Motion.Mode.TILT
+var _hint := ""
+var _caption_opacity := 0.0
+var _waiting := false
 var _phase := Encounter.Phase.ACTIVE
 var _speaker := Encounter.Speaker.AIA
 var _line := ""
@@ -28,8 +43,8 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = MenuStyle.make()
-	_top_shade = _shade(Color("#211521bd"), Color("#21152100"))
-	_bottom_shade = _shade(Color("#21152100"), Color("#211521ed"))
+	_top_shade = _shade(Color("#18131ee6"), Color("#21152100"))
+	_bottom_shade = _shade(Color("#21152100"), Color("#17121dfc"))
 	_gallery = _lesson_button("Manhood photo gallery")
 	_gallery.pressed.connect(LearningLinks.open.bind(LearningLinks.MANHOOD, _gallery))
 	_back = _lesson_button("Title screen")
@@ -41,66 +56,133 @@ func _ready() -> void:
 
 
 func display(encounter: Encounter) -> void:
-	if _phase != encounter.phase or _speaker != encounter.speaker or _line != encounter.line:
-		var lesson_started := _phase != Encounter.Phase.COMPLETE and encounter.phase == Encounter.Phase.COMPLETE
-		_phase = encounter.phase
-		_speaker = encounter.speaker
-		_line = encounter.line
+	var last := _phase
+	var old_hint := _hint
+	var old_opacity := _caption_opacity
+	var changed := _line != encounter.line or _speaker != encounter.speaker
+	_phase = encounter.phase
+	_speaker = encounter.speaker
+	_line = encounter.line
+	_waiting = encounter.waiting_to_speak()
+	_hint = _control_hint(encounter)
+	var until := maxf(encounter.speech_until + 0.55, encounter.spoken_at + 2.25)
+	_caption_opacity = 1.0 - smoothstep(until, until + 0.40, encounter.age)
+	if encounter.advice != Encounter.Advice.NONE and encounter.request == encounter.advice:
+		_caption_opacity = 1.0
+	if _phase != last:
 		_gallery.visible = _phase == Encounter.Phase.COMPLETE
 		_back.visible = _gallery.visible
-		if lesson_started:
+		if _gallery.visible:
 			_gallery.text = "Manhood photo gallery"
 			_back.grab_focus()
+	if changed or _phase != last or _hint != old_hint or _caption_opacity != old_opacity:
 		queue_redraw()
 
 
-func _draw() -> void:
-	const MARGIN := 43.0
-	draw_texture_rect(_top_shade, Rect2(0, 0, size.x, 170), false)
-	draw_texture_rect(_bottom_shade, Rect2(0, size.y - 267.0, size.x, 267.0), false)
-	_text(SERIF, "Sex degrees of freedom", Vector2(MARGIN, 78), 44, INK)
-	_text(SANS, "Missionary position", Vector2(MARGIN + 2.0, 108), 16, MUTED)
+func _button_name(key: String, xbox: String, ps: String = "") -> String:
+	if not pad:
+		return key
+	return ps if playstation and not ps.is_empty() else xbox
 
+
+func _control_hint(encounter: Encounter) -> String:
+	if _waiting:
+		return "Check-in queued" if encounter.pending_check_in() else "Llem is listening"
+	match _phase:
+		Encounter.Phase.DISENGAGED:
+			return "Out of contact"
+		Encounter.Phase.REJOIN_INVITATION:
+			return "Waiting for Aia’s answer"
+	match encounter.request:
+		Encounter.Advice.WIDER_RIGHT:
+			return _button_name("C", "RB", "R1") + "    Move your right hand out"
+		Encounter.Advice.LEFT_GENTLER, Encounter.Advice.LEFT_FIRMER:
+			return _button_name("Tap Q", "LT", "L2") + "    Adjust your left hand"
+		Encounter.Advice.RIGHT_GENTLER, Encounter.Advice.RIGHT_FIRMER:
+			return _button_name("Tap E", "RT", "R2") + "    Adjust your right hand"
+		Encounter.Advice.YAW:
+			return _button_name("A / D", "Left stick") + "    Turn left or right"
+		Encounter.Advice.DEPTH:
+			return _button_name("Up / Down", "Right stick") + "    Adjust depth"
+		Encounter.Advice.PACE, Encounter.Advice.FASTER:
+			return "Change how far you tilt the stick" if pad and steering == Motion.Mode.TILT else "Try changing the rhythm"
+	if encounter.age < 8.0:
+		if not pad:
+			return "Arrows    Move      ·      W A S D    Lift and turn"
+		if steering == Motion.Mode.SWEEP:
+			return "Sweep to move. Let the stick settle to stop."
+		return "Rock the right stick gently forward and back."
+	if encounter.age < 13.0:
+		return "Release to stop. Move again when ready."
+	return ""
+
+
+func _draw() -> void:
+	draw_texture_rect(_top_shade, Rect2(0, 0, size.x, 130), false)
+	draw_texture_rect(_bottom_shade, Rect2(0, size.y - 228.0, size.x, 228.0), false)
 	if _phase == Encounter.Phase.COMPLETE:
 		_lesson()
 		return
 
-	var guides := Rect2(size.x - MARGIN - 303.0, 41, 303, 178)
-	_panel(guides, 13, PANEL)
-	_binding(guides.position + Vector2(16, 15), "LS", "Lift and turn", "WASD")
-	_binding(guides.position + Vector2(16, 48), "RS", "Shift and depth", "Arrows")
-	_binding(guides.position + Vector2(16, 81), "LB / RB", "Move each hand", "Z / C")
-	_binding(guides.position + Vector2(16, 114), "LT / RT", "Hand pressure", "Q / E")
-	for line_y in [44, 77, 110]:
-		draw_line(guides.position + Vector2(16, line_y), guides.position + Vector2(287, line_y), EDGE)
-	_text(SANS, "Still sticks pause after a few seconds.", guides.position + Vector2(16, 158), 13, MUTED)
+	if not _hint.is_empty():
+		var length := SANS.get_string_size(_hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		_panel(Rect2(31, 26, length + 40.0, 44), 22, Color("#1c1725d6"), Color("#ffdfcf44"))
+		_text(SANS, _hint, Vector2(51, 54), 17, INK)
+	var restart := _button_name("R", "Hold Menu", "Hold Options") + "   Restart"
+	var width := SANS.get_string_size(restart, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	_text(SANS, restart, Vector2(size.x - 39 - width, 54), 15, INK)
 
-	var caption := Rect2(MARGIN, size.y - 125.0, size.x - 455.0, 85.0)
-	_panel(caption, 13, PANEL)
-	draw_line(caption.position + Vector2(2, 20), caption.position + Vector2(2, 65), ACCENT, 3.0, true)
-	var who := "AIA" if _speaker == Encounter.Speaker.AIA else "LLEM"
-	_text(BOLD, who, caption.position + Vector2(21, 29), 13, ACCENT)
-	_text(SANS, _line, caption.position + Vector2(21, 63), 24, INK)
+	if _caption_opacity > 0.0:
+		var who := "A I A" if _speaker == Encounter.Speaker.AIA else "L L E M"
+		var accent := ACCENT if _speaker == Encounter.Speaker.AIA else Color("#a7e1df")
+		var at := Vector2(size.x * 0.5, size.y - 130)
+		var who_width := BOLD.get_string_size(who, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		for side in [-1, 1]:
+			var edge := at + Vector2((who_width * 0.5 + 14.0) * side, -6.0)
+			draw_line(edge, edge + Vector2(side * 40, 0.0), Color(accent, 0.6 * _caption_opacity), 1.5, true)
+		_center_text(BOLD, who, at.y, 16, Color(accent, _caption_opacity))
+		_center_text(SANS, _line, at.y + 40.0, 28, Color(INK, _caption_opacity))
 
-	var active := _phase == Encounter.Phase.ACTIVE
-	var waiting := _phase in [Encounter.Phase.INVITATION, Encounter.Phase.REJOIN_INVITATION]
-	var action_height := 114.0 if active else (48.0 if waiting else 81.0)
-	var actions := Rect2(size.x - MARGIN - 303.0, size.y - 66.0 - action_height, 303, action_height)
-	_panel(actions, 13, PANEL)
-	if waiting:
-		_text(SANS, "Waiting for Aia’s answer", actions.position + Vector2(16, 30), 15, INK)
+	_draw_controls()
+
+
+func _center_text(font: Font, value: String, y: float, pixels: int, color: Color) -> void:
+	var at := Vector2(0.0, y)
+	draw_string_outline(font, at + Vector2(0, 1), value, HORIZONTAL_ALIGNMENT_CENTER, size.x,
+		pixels, 4, Color("#150f1a", 0.47 * color.a))
+	draw_string(font, at, value, HORIZONTAL_ALIGNMENT_CENTER, size.x, pixels, color)
+
+
+func _draw_controls() -> void:
+	var bindings := []
+	if _phase == Encounter.Phase.ACTIVE:
+		bindings = [
+			[_button_name("Space", "A", "Cross"), "Ask"],
+			[_button_name("F", "X", "Square"), "Be kind"],
+			[_button_name("K", "Y", "Triangle"), "Kiss"],
+			[_button_name("Z / C", "LB / RB", "L1 / R1"), "Hands"],
+			[_button_name("Q / E", "LT / RT", "L2 / R2"), "Pressure"],
+		]
+	elif _phase == Encounter.Phase.DISENGAGED:
+		bindings.append([_button_name("J", "B", "Circle"), "Ask to rejoin"])
+		bindings.append([_button_name("F", "X", "Square"), "Be kind"])
 	else:
-		if _phase == Encounter.Phase.DISENGAGED:
-			_binding(actions.position + Vector2(16, 11), "B / ○", "Ask to rejoin", "J")
-		else:
-			var check_label := "Ask Aia" if active else "Invite to continue"
-			_binding(actions.position + Vector2(16, 11), "A / ×", check_label, "Space")
-		_binding(actions.position + Vector2(16, 44), "X / □", "Say something kind", "F")
-		if active:
-			_binding(actions.position + Vector2(16, 77), "Y / △", "Kiss", "K")
-	var restart := "Hold Menu / Options or press R to restart"
-	var width := SANS.get_string_size(restart, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-	_text(SANS, restart, Vector2(size.x - MARGIN - width, size.y - 41.0), 13, MUTED)
+		return
+	var cursor := 0.0
+	for item: Array in bindings:
+		var key_width := BOLD.get_string_size(item[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+		var text_width := SANS.get_string_size(item[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		item.append(maxf(28.0, key_width + 19.0))
+		item.append(text_width)
+		cursor += item[2] + text_width + 47.0
+	cursor = (size.x - cursor + 37.0) / 2.0
+	for item: Array in bindings:
+		var at := Vector2(roundf(cursor), size.y - 54)
+		var rect := Rect2(at, Vector2(item[2], 28))
+		_panel(rect, 8, Color("#473647cb"), Color("#ecceca80"))
+		draw_string(BOLD, at + Vector2(0, 19.5), item[0], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 14, INK)
+		_text(SANS, item[1], at + Vector2(item[2] + 10, 20), 16, INK)
+		cursor += item[2] + item[3] + 47.0
 
 
 func _lesson() -> void:
@@ -134,15 +216,6 @@ func _place_lesson_buttons() -> void:
 	_gallery.size = Vector2(248, 40)
 	_back.position = origin + Vector2(263, 0)
 	_back.size = Vector2(140, 40)
-
-
-func _binding(at: Vector2, pad: String, action: String, key: String) -> void:
-	_panel(Rect2(at, Vector2(57, 25)), 6, Color("#603e51"), Color("#97677a"))
-	var pad_width := BOLD.get_string_size(pad, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-	_text(BOLD, pad, at + Vector2((57.0 - pad_width) * 0.5, 17.0), 13, INK)
-	_text(SANS, action, at + Vector2(70, 18), 15, INK)
-	var key_width := SANS.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-	_text(SANS, key, at + Vector2(270.0 - key_width, 17), 13, MUTED)
 
 
 func _text(font: Font, value: String, at: Vector2, pixels: int, color: Color) -> void:
