@@ -2,7 +2,6 @@ extends Control
 
 signal title_requested
 
-const Motion := preload("res://game/motion.gd")
 const Encounter := preload("res://game/encounter.gd")
 const MenuStyle := preload("res://game/menu_style.gd")
 const LearningLinks := preload("res://game/learning_links.gd")
@@ -26,7 +25,8 @@ var playstation := false:
 		if playstation != value:
 			playstation = value
 			queue_redraw()
-var steering := Motion.Mode.TILT
+var _ready_pose := false
+var _placement := ""
 var _hint := ""
 var _caption_opacity := 0.0
 var _waiting := false
@@ -55,16 +55,23 @@ func _ready() -> void:
 	_place_lesson_buttons()
 
 
-func display(encounter: Encounter) -> void:
+func display(encounter: Encounter, release_first: bool = false) -> void:
 	var last := _phase
 	var old_hint := _hint
 	var old_opacity := _caption_opacity
-	var changed := _line != encounter.line or _speaker != encounter.speaker
+	var placement: String = ["", "Hand", "Breast", "Buttock"][encounter.hands[1]]
+	if encounter.withdrawn:
+		placement = "Released"
+	var changed := _placement != placement or _ready_pose != encounter.ready or _line != encounter.line or _speaker != encounter.speaker
+	_placement = placement
+	_ready_pose = encounter.ready
 	_phase = encounter.phase
 	_speaker = encounter.speaker
 	_line = encounter.line
 	_waiting = encounter.waiting_to_speak()
 	_hint = _control_hint(encounter)
+	if release_first and encounter.ready:
+		_hint = _button_name("Release E first", "Release RT first", "Release R2 first")
 	var until := maxf(encounter.speech_until + 0.55, encounter.spoken_at + 2.25)
 	_caption_opacity = 1.0 - smoothstep(until, until + 0.40, encounter.age)
 	if encounter.advice != Encounter.Advice.NONE and encounter.request == encounter.advice:
@@ -94,26 +101,18 @@ func _control_hint(encounter: Encounter) -> String:
 		Encounter.Phase.REJOIN_INVITATION:
 			return "Waiting for Aia’s answer"
 	match encounter.request:
-		Encounter.Advice.WIDER_RIGHT:
-			return _button_name("C", "RB", "R1") + "    Move your right hand out"
-		Encounter.Advice.LEFT_GENTLER, Encounter.Advice.LEFT_FIRMER:
-			return _button_name("Tap Q", "LT", "L2") + "    Adjust your left hand"
 		Encounter.Advice.RIGHT_GENTLER, Encounter.Advice.RIGHT_FIRMER:
-			return _button_name("Tap E", "RT", "R2") + "    Adjust your right hand"
+			return _button_name("Tap Q", "LT", "L2") + "    Adjust right-hand pressure"
 		Encounter.Advice.YAW:
-			return _button_name("A / D", "Left stick") + "    Turn left or right"
+			return _button_name("A / D", "Right stick") + "    Turn left or right"
 		Encounter.Advice.DEPTH:
-			return _button_name("Up / Down", "Right stick") + "    Adjust depth"
+			return _button_name("E + arrows", "RT + left stick", "R2 + left stick") + "    Adjust depth"
 		Encounter.Advice.PACE, Encounter.Advice.FASTER:
-			return "Change how far you tilt the stick" if pad and steering == Motion.Mode.TILT else "Try changing the rhythm"
+			return _button_name("E", "RT", "R2") + "    Change your rhythm"
+	if _ready_pose:
+		return _button_name("Hold E", "Press RT lightly", "Press R2 lightly") + "    Begin"
 	if encounter.age < 8.0:
-		if not pad:
-			return "Arrows    Move      ·      W A S D    Lift and turn"
-		if steering == Motion.Mode.SWEEP:
-			return "Sweep to move. Let the stick settle to stop."
-		return "Rock the right stick gently forward and back."
-	if encounter.age < 13.0:
-		return "Release to stop. Move again when ready."
+		return _button_name("Arrows    Move      ·      W A S D    Set posture", "Left stick    Move      ·      Right stick    Set posture")
 	return ""
 
 
@@ -132,7 +131,7 @@ func _draw() -> void:
 	var width := SANS.get_string_size(restart, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	_text(SANS, restart, Vector2(size.x - 39 - width, 54), 15, INK)
 
-	if _caption_opacity > 0.0:
+	if not _ready_pose and _caption_opacity > 0.0:
 		var who := "A I A" if _speaker == Encounter.Speaker.AIA else "L L E M"
 		var accent := ACCENT if _speaker == Encounter.Speaker.AIA else Color("#a7e1df")
 		var at := Vector2(size.x * 0.5, size.y - 130)
@@ -155,13 +154,16 @@ func _center_text(font: Font, value: String, y: float, pixels: int, color: Color
 
 func _draw_controls() -> void:
 	var bindings := []
-	if _phase == Encounter.Phase.ACTIVE:
+	if _ready_pose:
+		bindings = [[_button_name("C", "LB", "L1"), _placement], [_button_name("E", "RT", "R2"), "Begin"]]
+	elif _phase == Encounter.Phase.ACTIVE:
 		bindings = [
 			[_button_name("Space", "A", "Cross"), "Ask"],
 			[_button_name("F", "X", "Square"), "Be kind"],
 			[_button_name("K", "Y", "Triangle"), "Kiss"],
-			[_button_name("Z / C", "LB / RB", "L1 / R1"), "Hands"],
-			[_button_name("Q / E", "LT / RT", "L2 / R2"), "Pressure"],
+			[_button_name("C", "LB", "L1"), _placement],
+			[_button_name("Q", "LT", "L2"), "Squeeze"],
+			[_button_name("E", "RT", "R2"), "Thrust"],
 		]
 	elif _phase == Encounter.Phase.DISENGAGED:
 		bindings.append([_button_name("J", "B", "Circle"), "Ask to rejoin"])

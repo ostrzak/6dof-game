@@ -12,27 +12,26 @@ Choose **Appearance** to set Aia’s and Llem’s skin tone, hairstyle, hair col
 
 | Action | Xbox / PlayStation | Keyboard |
 | --- | --- | --- |
-| Lift or lower and turn | Left stick | W/S and A/D |
-| Change depth and shift sideways in the turned plane | Right stick | Arrow keys |
+| Start contact and move the pelvis | RT / R2 | Hold and release E |
+| Move forward, back or sideways | Left stick | Arrow keys |
+| Lift or lower the chest and turn | Right stick | W/S and A/D |
 | Check in with Aia | A / Cross | Space |
 | Say something kind | X / Square | F |
 | Kiss | Y / Triangle | K |
 | Ask to rejoin after slipping out | B / Circle | J |
-| Cycle the left or right hand placement | LB or RB / L1 or R1 | Z or C |
-| Change left or right hand pressure | LT or RT / L2 or R2 | Tap Q or E |
+| Cycle Llem’s right hand | LB / L1 | C |
+| Squeeze with that hand | LT / L2 | Tap Q |
 | Start the scene over | Hold Menu / Options | R |
 
 ### Try the first minute
 
-Start with the right stick. Rock it about halfway up and down, moving through the centre at an easy pace. Use small taps of the left stick to turn. Aia leans in, softens her gaze, and follows a comfortable rhythm. When she turns away or shifts a shoulder, listen for a request or press **A / Cross** to check in. After a change, give her a moment to respond.
+After the consent card, set a comfortable angle with the right stick and let go. Both yaw and chest elevation stay where you left them. Press RT lightly to start the clock and the opening conversation. If you held RT through a restart, release it first. Try varying RT around halfway at an easy rhythm. Holding the trigger still holds the pose. On keyboard, E gradually presses the trigger and releasing E gradually lets it out.
 
-**Tilt to move** is the default. A slight tilt moves slowly, holding it maintains motion, and releasing it settles the pose. Try a smaller tilt when Aia asks to slow down. **Controls → Sweep to move** restores the original gesture. A faster outward sweep moves faster. A stationary stick settles the movement even if it stays deflected. Both modes use the same local axes and travel limits. Changing yaw leaves depth and lateral position intact in that frame.
+Use the left stick for sway or extra forward and backward travel. It returns to centre when released. With the left stick centred, the entire range of RT is safe from slips. A fast retreat near the back limit with RT almost released can break contact. Use B / Circle or J to ask to rejoin. Stillness keeps the clock running and the controls live.
 
-The opening card establishes that both adults have agreed to this encounter and to kissing. Letting go leaves the controls live. The clock keeps running. There is no timed interruption and no button to resume from stillness. Aia can ask for more or less speed based on the rhythm you established. She may also ask for more room at her right shoulder. Tap **RB / R1 / C** once from the starting position to move that hand wider.
+Llem supports Aia’s head with his left hand. His right hand starts holding hers. LB cycles through her hand, breast and buttock. When he offers his hand again, Aia can accept or decline. Use LT for pressure in all three positions. On keyboard, tap Q to cycle through pressure levels. Aia can ask for a different pressure or withdraw from an excessive squeeze. Ease off and use LB to move on. RB is unassigned.
 
-Each hand cycles through a brace near the shoulder, a wider brace, and an offered palm. Aia starts in one of three combinations of touches on Llem’s forearms and upper arms. She can accept a hand, decline an offer, ask for a firmer or gentler grip, or release a grip that gets too firm. On keyboard, tap the corresponding key to cycle from light pressure to firm and back to release.
-
-Only a fast pullback at the outer end of travel near the end of a high-arousal run can cause a slip. Press **B / Circle / J** to ask to rejoin after an actual slip. Aia’s agreement restores contact at her current alignment. **Y / Triangle / K** kisses directly during active contact.
+Press A / Cross to check in, X / Square to say something kind or Y / Triangle to kiss. Listen for changes in pace or positioning and give Aia a moment to respond after an adjustment.
 
 The prototype saves local JSON reports in `user://encounter_reports/` when a run ends, restarts, or closes. On Windows this is `%APPDATA%\Godot\app_userdata\Sex degrees of freedom\encounter_reports`. See [TUNING.md](TUNING.md) for the movement parameters and report definitions.
 
@@ -50,11 +49,11 @@ godot --headless --path . --script tests/voice_playback.gd
 godot --headless --path . --script tests/continuous_replay.gd
 ```
 
-The gameplay suite includes a 324-second replay in each steering mode. The voice test runs in real time for about 13 seconds. The Windows Desktop export preset uses the matching Godot Windows x64 release template.
+The gameplay suite includes 324-second steering checks at 30, 60 and 120 Hz. The voice test runs in real time for about 13 seconds. The Windows Desktop export preset uses the matching Godot Windows x64 release template.
 
 ## Voice clips
 
-Aia’s and Llem’s English dialogue and breathing clips were generated with Gemini 3.8 Flash TTS using Sulafat and Algieba. Godot loads the bundled WAVs from `assets/voices/` and plays them locally. No API key, account or network is required to play. The active library contains 96 spoken recordings and 15 short vocal cues. Caption mappings live in `game/speech.gd`. The encounter schedules turns against the duration of each recording. `game/voiceover.gd` fits breaths into gaps between lines and uses the audio mix to animate the speaker’s mouth. The `aia_release.wav` clip plays with Aia’s breathing cue, with the original breath asset as a fallback.
+Aia’s and Llem’s English dialogue and breathing clips were generated with Gemini 3.8 Flash TTS using Sulafat and Algieba. Godot loads the bundled WAVs from `assets/voices/` and plays them locally. No API key, account or network is required to play. The bundled library contains 96 spoken recordings and 15 short vocal cues. Caption mappings live in `game/speech.gd`. The encounter schedules turns against the duration of each recording. `game/voiceover.gd` fits breaths into gaps between lines and uses the audio mix to animate the speaker’s mouth. The `aia_release.wav` clip plays with Aia’s breathing cue, with the original breath asset as a fallback.
 
 ## Licenses
 

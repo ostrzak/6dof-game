@@ -31,7 +31,7 @@ func _run() -> void:
 
 	for frame in SAMPLE_FRAME:
 		var stroke := sin(frame * DT * TAU * 0.76) * 0.62
-		game.step(DT, Vector2.ZERO, Vector2(0, stroke))
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0, 0.5 + stroke * 0.42))
 
 	var camera := root.get_camera_3d()
 	if camera == null or not game.stage.is_ancestor_of(camera) or game.encounter.phase != Encounter.Phase.ACTIVE:

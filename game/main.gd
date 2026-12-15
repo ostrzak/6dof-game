@@ -29,7 +29,9 @@ var _restart_latched := false
 var _rumble_in := 0.0
 var _rumbling := false
 var _grip := Vector2.ZERO
-var _keyboard_pressure := Vector2i.ZERO
+var _keyboard_pressure := 0
+var _keyboard_thrust := 0.0
+var _trigger_ready := false
 var _focused := true
 var _starting := false
 var _report: EncounterReport
@@ -83,7 +85,15 @@ func _physics_process(delta: float) -> void:
 		restart()
 		return
 
-	if Input.is_action_just_pressed("check_in"):
+	var trigger := _trigger(JOY_AXIS_TRIGGER_RIGHT)
+	_keyboard_thrust = move_toward(_keyboard_thrust, Input.get_action_strength("thrust"), delta * 2.4)
+	trigger = maxf(trigger, _keyboard_thrust)
+	if encounter.ready:
+		if trigger < 0.08 and not Input.is_action_pressed("thrust"):
+			_trigger_ready = true
+		if not _trigger_ready:
+			trigger = 0.0
+	elif Input.is_action_just_pressed("check_in"):
 		if encounter.check_in():
 			_record_action("check_in")
 	elif Input.is_action_just_pressed("affirm"):
@@ -97,40 +107,41 @@ func _physics_process(delta: float) -> void:
 			_record_action("rejoin_invitation")
 
 	if encounter.phase == Encounter.Phase.ACTIVE:
-		if Input.is_action_just_pressed("left_hand"):
-			encounter.cycle_hand(0)
-			_record_action("move_left_hand")
 		if Input.is_action_just_pressed("right_hand"):
 			encounter.cycle_hand(1)
 			_record_action("move_right_hand")
 
 	var left := _read_stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
 	var right := _read_stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
-	var left_keys := Input.get_vector("turn_left", "turn_right", "lift", "lower")
-	var right_keys := Input.get_vector("shift_left", "shift_right", "shift_forward", "shift_back")
-	var pressure := Vector2(
-		_read_pressure(JOY_AXIS_TRIGGER_LEFT, "left_pressure", 0),
-		_read_pressure(JOY_AXIS_TRIGGER_RIGHT, "right_pressure", 1)
-	)
-	step(delta, left, right, left_keys, right_keys, pressure)
+	var plane := Input.get_vector("shift_left", "shift_right", "shift_forward", "shift_back")
+	var angles := Input.get_vector("turn_left", "turn_right", "lift", "lower")
+	var pressure := _trigger(JOY_AXIS_TRIGGER_LEFT)
+	if pressure > 0.0:
+		_keyboard_pressure = 0
+	elif Input.is_action_just_pressed("squeeze"):
+		_keyboard_pressure = (_keyboard_pressure + 1) % PRESSURE_STEPS.size()
+	step(delta, left, right, plane, angles, Vector2(maxf(pressure, PRESSURE_STEPS[_keyboard_pressure]), trigger))
 
 
 func step(delta: float, left: Vector2, right: Vector2, left_keys: Vector2 = Vector2.ZERO,
-		right_keys: Vector2 = Vector2.ZERO, pressure: Vector2 = Vector2.ZERO) -> void:
+		right_keys: Vector2 = Vector2.ZERO, triggers: Vector2 = Vector2.ZERO) -> void:
+	if encounter.ready and triggers.y >= Motion.START_TRIGGER:
+		encounter.ready = false
+		_voiceover.present(encounter, false)
 	var before := encounter.age
 	var was_active := encounter.phase == Encounter.Phase.ACTIVE
-	var was_rejoining := encounter.phase == Encounter.Phase.REJOIN_INVITATION
-	var movement_pace := motion.step(delta, left, right, left_keys, right_keys, was_active)
+	var movement_pace := motion.step(delta, left, right, left_keys, right_keys, was_active, triggers.y)
 	var motion_input := motion.has_input
-	_grip.x = move_toward(_grip.x, pressure.x, delta * 3.6)
-	_grip.y = move_toward(_grip.y, pressure.y, delta * 3.6)
+	_grip.y = move_toward(_grip.y, triggers.x, delta * 3.6)
+	if encounter.ready:
+		stage.pose(delta, motion, encounter, _grip)
+		hud.display(encounter, not _trigger_ready)
+		return
 	encounter.advance(delta, movement_pace, motion.depth(), motion.yaw, _grip, motion_input, motion.outward_speed())
 	var active := encounter.phase == Encounter.Phase.ACTIVE
-	if was_rejoining and active:
-		motion.align_to(encounter.preferred_depth(), encounter.preferred_yaw())
 	if not active:
 		_grip = Vector2.ZERO
-		_keyboard_pressure = Vector2i.ZERO
+		_keyboard_pressure = 0
 
 	if _report != null:
 		_report.record_step(encounter.age - before, encounter, motion, _grip, motion_input)
@@ -138,17 +149,15 @@ func step(delta: float, left: Vector2, right: Vector2, left_keys: Vector2 = Vect
 			_save_report("completed")
 	if was_active and not active:
 		motion.reset()
-		motion.step(delta, left, right, Vector2.ZERO, Vector2.ZERO, false)
+		motion.yaw = encounter.preferred_yaw()
 	_update_audio(active)
 	var actor := Vector2.RIGHT if _voiceover.who == Encounter.Speaker.AIA else Vector2.DOWN
 	stage.pose(delta, motion, encounter, _grip, actor * _voiceover.mouth, actor * _voiceover.breath)
-	hud.display(encounter)
+	hud.display(encounter, not _trigger_ready)
 	_update_rumble(delta)
 
 
 func begin() -> void:
-	motion.mode = title.steering
-	hud.steering = motion.mode
 	stage.aia.apply_appearance(title.appearances[0])
 	stage.llem.apply_appearance(title.appearances[1])
 	title.hide()
@@ -171,19 +180,20 @@ func show_title() -> void:
 func restart() -> void:
 	_save_report("restarted")
 	encounter = Encounter.new()
+	encounter.ready = true
+	_trigger_ready = _trigger(JOY_AXIS_TRIGGER_RIGHT) < 0.08 and not Input.is_action_pressed("thrust")
+	_keyboard_thrust = 0.0
 	_report = EncounterReport.new()
 	motion.reset()
 	stage.reset_pose()
 	_grip = Vector2.ZERO
-	_keyboard_pressure = Vector2i.ZERO
+	_keyboard_pressure = 0
 	stage.pose(0.0, motion, encounter, _grip)
 	_voiceover.reset()
-	if _focused:
-		_voiceover.present(encounter, false)
 	_climax_audio.stop()
 	_played_climax_at = -INF
 	_stop_rumble()
-	hud.display(encounter)
+	hud.display(encounter, not _trigger_ready)
 
 
 func _exit_tree() -> void:
@@ -209,14 +219,12 @@ func _save_report(reason: String) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready():
 		_focused = false
-		motion.prime_sticks()
 		_hold = 0.0
 		_voiceover.clear_voice()
 		_climax_audio.stop()
 		_stop_rumble()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_focused = true
-		motion.prime_sticks()
 
 
 func _restart_requested(delta: float) -> bool:
@@ -238,15 +246,11 @@ func _read_stick(x: JoyAxis, y: JoyAxis) -> Vector2:
 	return Vector2(Input.get_joy_axis(_pad, x), Input.get_joy_axis(_pad, y))
 
 
-func _read_pressure(axis: JoyAxis, action: StringName, hand: int) -> float:
-	if _pad >= 0:
-		var pressure := clampf((Input.get_joy_axis(_pad, axis) - 0.05) / 0.95, 0.0, 1.0)
-		if pressure > 0.0:
-			_keyboard_pressure[hand] = 0
-			return pressure
-	if Input.is_action_just_pressed(action):
-		_keyboard_pressure[hand] = (_keyboard_pressure[hand] + 1) % PRESSURE_STEPS.size()
-	return PRESSURE_STEPS[_keyboard_pressure[hand]]
+func _trigger(axis: JoyAxis) -> float:
+	if _pad < 0:
+		return 0.0
+	var value := Input.get_joy_axis(_pad, axis)
+	return clampf(value, 0.0, 1.0) if value > 0.04 else 0.0
 
 
 func _joy_changed(device: int, connected: bool) -> void:
@@ -266,7 +270,6 @@ func _set_pad(device: int) -> void:
 		hud.playstation = "playstation" in device_name or "dualshock" in device_name or "dualsense" in device_name or "ps4" in device_name or "ps5" in device_name
 		_hold = 0.0
 		_restart_latched = false
-		motion.prime_sticks()
 
 
 func _update_audio(active: bool) -> void:

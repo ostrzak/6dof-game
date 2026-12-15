@@ -10,6 +10,7 @@ const SAMPLE_COLUMNS := [
 	"target_yaw_rad", "target_depth", "alignment_fit", "comfort", "relaxed",
 	"left_grip", "right_grip", "left_hand_mode", "right_hand_mode",
 	"holding_left", "holding_right", "motion_input",
+	"body_x", "body_back", "trigger", "inclination_rad", "withdrawn",
 ]
 
 var _events: Array[Dictionary] = []
@@ -19,7 +20,6 @@ var _next_sample := 0.0
 var _last_phase := Encounter.Phase.ACTIVE
 var _last_offset := Vector3.ZERO
 var _last_yaw := 0.0
-var _steering := Motion.Mode.TILT
 var _dialogue_revision := -1
 var _pending := Encounter.Advice.NONE
 var _issued_at := 0.0
@@ -39,7 +39,6 @@ var _moving := 0.0
 var _relaxed := 0.0
 var _paused_input := 0.0
 var _grip_outside := 0.0
-var _right_space_needed := 0.0
 var _fast := 0.0
 var _slow := 0.0
 var _distance := 0.0
@@ -61,7 +60,6 @@ func record_action(action: String, encounter: Encounter) -> void:
 func record_step(delta: float, encounter: Encounter, motion: Motion, grip: Vector2, motion_input: bool) -> void:
 	if delta <= 0.0:
 		return
-	_steering = motion.mode
 	var active := encounter.phase == Encounter.Phase.ACTIVE
 	var paused := not active and encounter.phase != Encounter.Phase.COMPLETE
 	if active:
@@ -69,7 +67,6 @@ func record_step(delta: float, encounter: Encounter, motion: Motion, grip: Vecto
 		_moving += delta if encounter.pace > Encounter.MIN_MOVING_PACE else 0.0
 		_relaxed += delta if encounter.relaxed else 0.0
 		_grip_outside += 0.0 if encounter.grip_comfortable() else delta
-		_right_space_needed += delta if encounter.needs_right_space() else 0.0
 		_fast += delta if encounter.pace > Encounter.COMFORT_PACE.y else 0.0
 		_slow += delta if encounter.pace > Encounter.MIN_MOVING_PACE and encounter.pace < Encounter.COMFORT_PACE.x else 0.0
 		_pace_total += encounter.pace * delta
@@ -115,6 +112,7 @@ func record_step(delta: float, encounter: Encounter, motion: Motion, grip: Vecto
 			str(Encounter.Hand.keys()[encounter.hands[0]]).to_lower(),
 			str(Encounter.Hand.keys()[encounter.hands[1]]).to_lower(),
 			encounter.joined[0], encounter.joined[1], motion_input,
+			_number(motion.body.x), _number(motion.body.y), _number(motion.thrust), _number(motion.inclination), encounter.withdrawn,
 		])
 
 
@@ -145,8 +143,8 @@ func save(reason: String, elapsed: float) -> String:
 
 func snapshot(reason: String, elapsed: float) -> Dictionary:
 	return {
-		"schema_version": 2,
-		"steering": str(Motion.Mode.keys()[_steering]).to_lower(),
+		"schema_version": 3,
+		"steering": "trigger",
 		"end_reason": reason,
 		"elapsed_s": _number(elapsed),
 		"sample_columns": SAMPLE_COLUMNS,
@@ -162,7 +160,6 @@ func snapshot(reason: String, elapsed: float) -> Dictionary:
 			"comfortable_fraction_of_moving_time": _ratio(_relaxed, _moving),
 			"paused_motion_input_s": _number(_paused_input),
 			"grip_outside_range_s": _number(_grip_outside),
-			"right_space_needed_s": _number(_right_space_needed),
 			"above_comfortable_pace_s": _number(_fast),
 			"below_comfortable_pace_s": _number(_slow),
 			"movement_distance": _number(_distance),
@@ -192,7 +189,7 @@ func _record_phase(encounter: Encounter, motion: Motion) -> void:
 		_events.append({"type": "disengaged", "time_s": age,
 			"cause": "withdrawal", "outward_speed": _number(motion.outward_speed()), "arousal": _number(encounter.arousal),
 			"depth": _number(motion.depth()), "yaw_rad": _number(motion.yaw),
-			"lateral": _number(local.x), "lift": _number(local.y)})
+			"lateral": _number(local.x), "trigger": _number(motion.thrust), "body_back": _number(motion.body.y)})
 	elif encounter.phase == Encounter.Phase.ACTIVE:
 		if _last_phase == Encounter.Phase.REJOIN_INVITATION:
 			_resume_agreements += 1

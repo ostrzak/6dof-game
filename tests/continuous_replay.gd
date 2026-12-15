@@ -42,23 +42,23 @@ func _run() -> void:
 					amplitude = maxf(0.35, amplitude - 0.16)
 				Encounter.Advice.FASTER:
 					amplitude = minf(0.66, amplitude + 0.15)
-				Encounter.Advice.WIDER_RIGHT:
-					e.cycle_hand(1)
 		if frame == 60 * 6 or frame == 60 * 155:
 			e.check_in()
 		if frame == 60 * 48:
 			e.affirm()
 		if frame == 60 * 58:
 			e.kiss()
-		var right := Vector2.DOWN * sin(TAU * frame / 72.0) * amplitude
-		var left := Vector2.ZERO
-		if frame >= 60 * 66 and frame < 60 * 66 + 20:
-			left.x = 0.87
-		if frame >= 60 * 71 and frame < 60 * 71 + 20:
-			left.x = -0.87
+		var trigger := 0.5 + 0.43 * sin(TAU * frame / 72.0) * amplitude
+		var right := Vector2.ZERO
+		if frame >= 60 * 66 and frame < 60 * 66 + 31:
+			right.x = 0.87
+		if frame >= 60 * 71 and frame < 60 * 71 + 31:
+			right.x = -0.87
 		if frame >= 60 * 180 and frame < 60 * 192:
-			right = Vector2.ZERO
-		game.step(DT, left, right)
+			trigger = 0.5
+		if frame in [2100, 5100, 8700]:
+			e.cycle_hand(1)
+		game.step(DT, Vector2.ZERO, right, Vector2.ZERO, Vector2.ZERO, Vector2(0.45, trigger))
 		max_side = maxf(max_side, absf(game.motion.local_offset().x))
 		saw_peak = saw_peak or game._climax_audio.playing
 		saw_relative = saw_relative or e.pace_goal > 0.0

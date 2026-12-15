@@ -32,7 +32,7 @@ func _run() -> void:
 	var breathing := false
 	var peak_db := -200.0
 	var started_at := Time.get_ticks_msec()
-	for frame in 780:
+	for frame in 765:
 		await physics_frame
 		if frame == 22:
 			_check(game.encounter.check_in(), "a check-in is accepted during the first line")
@@ -40,7 +40,7 @@ func _run() -> void:
 		if frame == 515:
 			_check(game.encounter.affirm(), "kind words start a second exchange")
 		var stroke := 0.43 * sin(TAU * DT * frame * 0.84)
-		game.step(DT, Vector2.ZERO, Vector2(0, stroke))
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0, 0.5 + stroke * 0.42))
 		var e := game.encounter
 		if e.dialogue_revision != last_revision:
 			last_revision = e.dialogue_revision

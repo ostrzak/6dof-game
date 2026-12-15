@@ -43,19 +43,15 @@ rejoin={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":74), Object(InputEventJoypadButton,"device":-1,"button_index":1)]
 }
-left_hand={
-"deadzone": 0.2,
-"events": [Object(InputEventKey,"physical_keycode":90), Object(InputEventJoypadButton,"device":-1,"button_index":9)]
-}
 right_hand={
 "deadzone": 0.2,
-"events": [Object(InputEventKey,"physical_keycode":67), Object(InputEventJoypadButton,"device":-1,"button_index":10)]
+"events": [Object(InputEventKey,"physical_keycode":67), Object(InputEventJoypadButton,"device":-1,"button_index":9)]
 }
-left_pressure={
+squeeze={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":81)]
 }
-right_pressure={
+thrust={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":69)]
 }

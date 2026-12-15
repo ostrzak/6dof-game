@@ -63,9 +63,7 @@ func _test_conversation() -> void:
 	_until_answer(stale, 0.48, 0.50)
 	_check(stale.advice == Encounter.Advice.NONE, "an answer uses current movement, not an old mistake")
 	var touch := Encounter.new()
-	touch.cycle_hand(1)
-	touch.cycle_hand(1)
-	_tick(touch, 7.0, 0.39)
+	_tick(touch, 7.0, 0.39, 0.5, 0, Vector2(0, 0.17))
 	_check(touch.request == Encounter.Advice.RIGHT_FIRMER, "pressure advice tracks the offered hand")
 	touch.cycle_hand(1)
 	_tick(touch, 0.25, 0.39)
@@ -86,13 +84,13 @@ func _test_pose_feedback() -> void:
 	game.set_physics_process(false)
 	var initial := game.stage.aia.head.position
 	for frame in 102:
-		game.step(DT, Vector2.ZERO, Vector2.UP * sin(frame * DT * TAU * 0.9) * 0.50)
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0, 0.5 + 0.17 * sin(frame * DT * TAU * 0.9)))
 	var relaxed := game.stage.aia.head.position
 	_check(game.encounter.dialogue_revision == 0 and relaxed.y > initial.y + 0.035 and game.stage._mood > 0.5,
 		"Aia leans in before the first positive line")
 	var depth := game.motion.depth()
 	for frame in 25:
-		game.step(DT, Vector2.LEFT * 0.8, Vector2.ZERO)
+		game.step(DT, Vector2.ZERO, Vector2.LEFT * 0.8, Vector2.ZERO, Vector2.ZERO, Vector2(0, 0.50))
 	_check(absf(game.motion.depth() - depth) < 0.03 and game.stage._pose_offset.is_equal_approx(game.motion.offset),
 		"the visual rig directly follows the local pose during a turn")
 	for frame in 72:
@@ -106,7 +104,7 @@ func _test_pose_feedback() -> void:
 	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.stage._separation == 0.0
 		and game.motion.offset.is_equal_approx(offset) and is_equal_approx(game.motion.yaw, yaw),
 		"extended stillness and crossing 14 seconds never recenter the rig")
-	game.step(DT, Vector2.RIGHT, Vector2.ZERO)
+	game.step(DT, Vector2.ZERO, Vector2.RIGHT)
 	_check(game.motion.yaw > yaw, "after stillness the very next sample turns the character")
 	game.show_title()
 	game.queue_free()
@@ -114,95 +112,58 @@ func _test_pose_feedback() -> void:
 
 
 func _test_motion() -> void:
-	var motion := Motion.new()
-	motion.mode = Motion.Mode.SWEEP
-	motion.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-	motion.step(DT, Vector2(0.13, -0.13), Vector2(0.13, 0.13), Vector2.ZERO, Vector2.ZERO, true)
-	_check(motion.offset == Vector3.ZERO and motion.yaw == 0.0, "stick drift stays in deadzone")
-	var slow := motion.step(DT, Vector2.ZERO, Vector2(0.20, 0.0), Vector2.ZERO, Vector2.ZERO, true)
-	motion.reset()
-	motion.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-	var fast := motion.step(DT, Vector2.ZERO, Vector2(0.24, 0.0), Vector2.ZERO, Vector2.ZERO, true)
-	_check(slow > 0.0 and fast > slow, "a faster stick sweep gives faster motion")
-
-	motion.reset()
-	for frame in 61:
-		motion.step(DT, Vector2(frame / 60.0, -frame / 60.0), Vector2.ZERO,
-			Vector2.ZERO, Vector2.ZERO, true)
-	_check(motion.yaw > 0.32 and motion.yaw <= Motion.TURN_LIMIT, "LX rotates within the yaw limit")
-	_check(motion.offset.y > 0.08 and motion.offset.y <= Motion.TRAVEL.y, "LY lifts within range")
-
-	for frame in 51:
-		motion.step(DT, Vector2.ZERO, Vector2(0.0, -frame / 50.0),
-			Vector2.ZERO, Vector2.ZERO, true)
-	_check(motion.offset.x > 0.07 and motion.offset.z < -0.15, "RS movement uses the yaw-relative plane")
-	_check(motion.depth() > 0.77, "fore-aft movement changes depth in the same plane")
-	var before_release := motion.offset
-	var coast := motion.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-	_check(coast > 0.0, "releasing leaves a short inertial tail")
-	for frame in 33:
-		motion.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-	var settled := motion.offset
-	_check(settled.z <= before_release.z, "recentering does not produce a reverse stroke")
-	var stopped := motion.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-	_check(stopped < 0.0001, "released sticks stop")
-	for frame in 60:
-		motion.step(DT, Vector2.ZERO, Vector2(0.0, -1.0), Vector2.ZERO, Vector2.ZERO, true)
-	_check(is_equal_approx(motion.local_offset().z, -Motion.TRAVEL.z), "a held stick stops at the travel limit")
-	motion.step(DT, Vector2.ONE, Vector2.ONE, Vector2.ONE, Vector2.ONE, false)
-	_check(motion.offset == Vector3.ZERO and motion.yaw == 0.0, "paused contact ignores motion")
+	var m := Motion.new()
+	m.step(DT, Vector2.ONE * 0.10, Vector2.ONE * 0.14, Vector2.ZERO, Vector2.ZERO, true)
+	_check(m.body == Vector2.ZERO and m.yaw == 0.0, "both stick deadzones reject noise")
+	for x in [-1, 0, 1]:
+		for y in [-1, 0, 1]:
+			for rt in [0.0, 0.5, 1.0]:
+				for frame in 45:
+					m.step(DT, Vector2(x, y), Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true, rt)
+				_check(absf(m.depth() - (0.22 + 0.56 * rt - 0.22 * y)) < 0.0001 and absf(m.body.x - x) < 0.0001,
+					"absolute plane and trigger depth %d %d %.1f" % [x,y,rt])
+	for frame in 120:
+		m.step(DT, Vector2.ZERO, Vector2(1,-1), Vector2.ZERO, Vector2.ZERO, true)
+	_check(is_equal_approx(m.yaw, Motion.TURN_LIMIT) and is_equal_approx(rad_to_deg(m.inclination), 42.0), "upper limits")
+	var retained := Vector2(m.yaw, m.inclination)
+	for frame in 120:
+		m.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
+	_check(retained == Vector2(m.yaw, m.inclination) and m.body.length() < 0.00001, "only left stick returns")
+	for frame in 120:
+		m.step(DT, Vector2.ZERO, -Vector2(1,-1), Vector2.ZERO, Vector2.ZERO, true)
+	_check(is_equal_approx(m.yaw, -Motion.TURN_LIMIT) and is_equal_approx(rad_to_deg(m.inclination), 8.0), "lower limits")
 
 
 func _test_steering_stability() -> void:
-	for mode in [Motion.Mode.TILT, Motion.Mode.SWEEP]:
-		var expected := 0.036 if mode == Motion.Mode.TILT else Motion.STICK_TRAVEL.z
-		for hz in [30, 60, 120]:
-			var dt := 1.0 / float(hz)
-			var flick := Motion.new()
-			flick.mode = mode
-			flick.step(dt, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-			flick.step(dt, Vector2.ZERO, Vector2.UP, Vector2.ZERO, Vector2.ZERO, true)
-			_check(flick.depth() > 0.51, "a flick is visible on the first tick in mode %d at %d Hz" % [mode, hz])
-			for frame in hz:
-				flick.step(dt, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-			_check(absf(flick.local_offset().z + expected) < 0.00001,
-				"flick travel is independent of sample rate in mode %d at %d Hz" % [mode, hz])
-
+	for hz in [30, 60, 120]:
 		var move := Motion.new()
-		move.mode = mode
 		var reference := Motion.new()
-		reference.mode = mode
-		var drift := 0.0
+		var dt: float = 1.0 / hz
 		var error := 0.0
-		for frame in int(Encounter.LENGTH / DT):
-			var angle := sin(TAU * frame / 180.0) * 0.64
-			var stroke := Vector2.DOWN * sin(TAU * frame / 60.0) * 0.60
-			move.step(DT, Vector2(angle, 0), stroke, Vector2.ZERO, Vector2.ZERO, true)
-			reference.step(DT, Vector2.ZERO, stroke, Vector2.ZERO, Vector2.ZERO, true)
-			drift = maxf(drift, absf(move.local_offset().x))
-			error = maxf(error, absf(move.depth() - reference.depth()))
-		for frame in 40:
-			move.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
-		_check(drift < 0.000001 and error < 0.000001, "turning never changes lateral travel or depth in mode %d" % mode)
-		_check(absf(move.depth() - 0.5) < 0.00002, "324 seconds of repeated strokes preserve centre in mode %d" % mode)
-		for frame in 100:
-			move.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, true)
-		_check(move.local_offset().is_equal_approx(Vector3(Motion.TRAVEL.x, 0.0, Motion.TRAVEL.z)),
-			"limits stay in the local frame at maximum yaw in mode %d" % mode)
-		for frame in 75:
-			move.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.LEFT, Vector2.ZERO, true)
-		_check(move.depth() < 0.00001 and move.outward_speed() == 0.0, "yaw alone cannot trigger a slip in mode %d" % mode)
-
-	var tilt := Motion.new()
-	for frame in 10:
-		tilt.step(DT, Vector2.ZERO, Vector2.DOWN, Vector2.ZERO, Vector2.ZERO, true)
-	var halfway := tilt.depth()
-	for frame in 10:
-		tilt.step(DT, Vector2.ZERO, Vector2.DOWN, Vector2.ZERO, Vector2.ZERO, true)
-	_check(tilt.depth() < halfway - 0.1, "holding a tilt maintains movement")
-	var previous := tilt.depth()
-	tilt.step(DT, Vector2.ZERO, Vector2.UP, Vector2.ZERO, Vector2.ZERO, true)
-	_check(tilt.depth() > previous, "a direct reversal takes effect on its first tick")
+		var slip := false
+		for frame in 324 * hz:
+			var rate := sin(TAU * frame * dt * 0.5) * 0.6
+			var rt := 0.50 + 0.50 * sin(TAU * frame * dt)
+			move.step(dt, Vector2.ZERO, Vector2(rate, rate), Vector2.ZERO, Vector2.ZERO, true, rt)
+			reference.step(dt, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true, rt)
+			error = maxf(error, absf(move.depth() - reference.depth()) + absf(move.local_offset().x))
+			slip = slip or move.outward_speed() > 0.0
+		_check(error < 0.000001 and not slip, "324 seconds without lateral drift or trigger-only slips at %d Hz" % hz)
+		_check(absf(move.yaw) < 0.0001 and absf(move.inclination - Motion.START_ANGLE) < 0.0001, "turns cancel at %d Hz" % hz)
+		var gentle := Motion.new()
+		var protected := Motion.new()
+		for frame in 2 * hz:
+			var retreat := Vector2.DOWN * minf(frame * dt, 1.0)
+			gentle.step(dt, retreat, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true)
+			protected.step(dt, Vector2.DOWN if frame > hz else Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true, 0.10)
+			slip = slip or (gentle.depth() <= 0.04 and gentle.outward_speed() >= Encounter.SLIP_MIN_OUTWARD_SPEED)
+			slip = slip or protected.outward_speed() > 0.0
+		_check(not slip and gentle.depth() < 0.01 and protected.depth() > 0.04, "slow retreat and held RT stay engaged at %d Hz" % hz)
+		var crossed := false
+		for frame in hz:
+			move.step(dt, Vector2.DOWN, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, true, 0)
+			crossed = crossed or (move.depth() <= 0.04 and move.outward_speed() >= Encounter.SLIP_MIN_OUTWARD_SPEED)
+		_check(crossed and move.outward_speed() == 0.0, "fast outward crossing detected once at %d Hz" % hz)
 
 
 func _test_continuous_control() -> void:
@@ -228,7 +189,7 @@ func _test_continuous_control() -> void:
 		"movement resumes directly without any invitation")
 	var idle := Encounter.new()
 	_tick(idle, Encounter.LENGTH - 1.0)
-	_check(idle.phase == Encounter.Phase.ACTIVE and idle.dialogue_revision == 0 and not idle.needs_right_space(),
+	_check(idle.phase == Encounter.Phase.ACTIVE and idle.dialogue_revision == 0,
 		"an untouched scene never interrupts or gives unsolicited movement advice")
 	_tick(idle, 1.2)
 	_check(idle.phase == Encounter.Phase.COMPLETE and is_equal_approx(idle.age, 324.0),
@@ -303,7 +264,7 @@ func _test_report() -> void:
 		"the report keeps idle time active and measures comfortable movement")
 	var path := report.save("test", encounter.age)
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if not path.is_empty() else null
-	_check(saved is Dictionary and saved["schema_version"] == 2, "the report saves locally as valid JSON")
+	_check(saved is Dictionary and saved["schema_version"] == 3, "the report saves locally as valid JSON")
 
 
 func _test_recovery_feedback() -> void:
@@ -362,8 +323,8 @@ func _test_recovery_feedback() -> void:
 
 func _test_disengagement() -> void:
 	var opening := Encounter.new()
-	_tick(opening, 0.90, 0.98, 0.01, -Motion.TURN_LIMIT, Vector2.ZERO, 0.72)
-	_check(opening.phase == Encounter.Phase.ACTIVE, "a fast full pullback at the opening leaves contact active")
+	_tick(opening, 0.90, 0.98, 0.01, -Motion.TURN_LIMIT, Vector2.ZERO, 0.0)
+	_check(opening.phase == Encounter.Phase.ACTIVE, "a shallow position without coordinated retreat leaves contact active")
 	opening.check_in()
 	_until_answer(opening, 0.38, 0.01)
 	_check(opening.phase == Encounter.Phase.ACTIVE and opening.line.contains("deeper"),
@@ -419,34 +380,18 @@ func _test_partner_touches() -> void:
 
 	var hands := Encounter.new()
 	hands.cycle_hand(0)
-	_check(hands.hands[0] == Encounter.Hand.WIDE and hands.hands[1] == Encounter.Hand.SHOULDER,
-		"each bumper changes only its own hand")
-	hands.cycle_hand(0)
-	hands.cycle_hand(1)
-	hands.cycle_hand(1)
-	_check(hands.joined == [false, false], "offering a palm waits for acceptance")
-	_tick(hands, 4.5, 0.34, 0.5, 0.0, Vector2(0.25, 0.16))
-	_check(hands.joined == [true, true], "Aia can accept each hand independently")
-	_tick(hands, 2.25, 0.34, 0.5, 0.0, Vector2(0.28, 0.14))
-	_check(hands.line.contains("firmer with your right hand"),
-		"Aia volunteers a request for firmer pressure on a specific hand")
-	_tick(hands, 3.35, 0.34, 0.5, 0.0, Vector2(0.63, 0.42))
-	_check(hands.joined == [true, true] and hands.line.contains("Softer with your left hand"),
-		"Aia volunteers a request for gentler pressure before withdrawing")
-	_tick(hands, 0.2, 0.0, 0.5, 0.0, Vector2(0.87, 0.30))
-	_check(hands.joined == [false, true] and hands.line.contains("left hand"),
-		"excess left pressure releases the left hand only")
-	_tick(hands, 0.2, 0.0, 0.5, 0.0, Vector2(0.10, 0.94))
-	_check(hands.joined == [false, false] and hands.line.contains("right hand"),
-		"excess right pressure releases the right hand without regrasping the left")
-
-	var placement := Encounter.new()
-	_tick(placement, 14.5, 0.45)
-	_tick(placement, 11.0, 0.30)
-	_check(placement.line.contains("wider on your right"), "Aia volunteers a specific hand placement")
-	placement.cycle_hand(1)
-	_tick(placement, 2.90, 0.33)
-	_check(placement.line.contains("more room"), "Aia responds to a wider brace")
+	_check(hands.hands == [Encounter.Hand.HEAD, Encounter.Hand.PALM] and hands.joined[1], "default head support and hand hold")
+	for placement in [Encounter.Hand.PALM, Encounter.Hand.BREAST, Encounter.Hand.BUTTOCK]:
+		_check(hands.hands[1] == placement, "LB cycles right placement %d" % placement)
+		_tick(hands, 7.0, 0.34, 0.5, 0, Vector2(0, 0.16))
+		_check(hands.request == Encounter.Advice.RIGHT_FIRMER, "light pressure cue")
+		_tick(hands, 2.0, 0.34, 0.5, 0, Vector2(0, 0.43))
+		_check(hands.grip_comfortable() and hands.request == Encounter.Advice.NONE, "comfortable squeeze")
+		_tick(hands, 0.2, 0.34, 0.5, 0, Vector2(0, 0.95))
+		_check(hands.withdrawn and not hands.joined[1] and hands.request == Encounter.Advice.RIGHT_GENTLER, "excess pressure releases contact")
+		hands.cycle_hand(1)
+	_tick(hands, 8.0, 0.34, 0.5, 0, Vector2(0, 0.44))
+	_check(hands.joined[1], "Aia can accept a new hand offer")
 
 
 func _test_controls() -> void:
@@ -455,27 +400,34 @@ func _test_controls() -> void:
 	root.add_child(game)
 	game.begin()
 	await _frames(3)
+	_check(game.encounter.ready and game.encounter.age == 0 and not game._voiceover.playing, "before RT the clock and audio wait")
+	_key(KEY_E, true)
+	await _frames(10)
+	_key(KEY_E, false)
 	_key(KEY_Q, true)
 	await _frames(7)
 	_key(KEY_Q, false)
 	await _frames(2)
-	_check(is_equal_approx(game._grip.x, 0.18) and game._grip.y == 0.0,
-		"keyboard pressure stays at the selected level on its own hand")
+	_check(is_equal_approx(game._grip.y, 0.18) and game._grip.x == 0.0 and not game.encounter.ready,
+		"E starts the clock and Q sets pressure on the right hand")
 	_key(KEY_W, true)
 	_key(KEY_UP, true)
 	await _frames(15)
 	_key(KEY_W, false)
 	_key(KEY_UP, false)
-	_check(game.motion.offset.y > 0.0 and game.motion.offset.z < 0.0, "W and arrow keys move the normal scene")
+	_check(game.motion.inclination > Motion.START_ANGLE and game.motion.body.y < 0.0, "W and arrow keys move the normal scene")
 	game.set_physics_process(false)
 	for frame in 270:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
 	game.set_physics_process(true)
 	_check(game.encounter.phase == Encounter.Phase.ACTIVE, "still sticks never freeze the scene")
+	_key(KEY_E, true)
+	await _frames(24)
 	var held_depth := game.motion.depth()
 	_key(KEY_DOWN, true)
 	await _frames(4)
 	_key(KEY_DOWN, false)
+	_key(KEY_E, false)
 	_check(game.motion.depth() < held_depth, "a new stroke works immediately without a face button")
 	_key(KEY_SPACE, true)
 	await _frames(3)
@@ -487,19 +439,30 @@ func _test_controls() -> void:
 	_key(KEY_R, true)
 	await _frames(3)
 	_key(KEY_R, false)
-	_check(game.encounter.age < 0.1 and game.motion.offset == Vector3.ZERO, "R resets pose and clock")
+	_check(game.encounter.age < 0.1 and game.encounter.ready and game.motion.body == Vector2.ZERO, "R resets pose and clock")
 
+	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.09)
+	await _frames(3)
+	_check(game.encounter.ready, "subthreshold RT does not start clock")
+	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.50)
+	_joy_axis(JOY_AXIS_RIGHT_X, -0.55)
+	_joy_axis(JOY_AXIS_RIGHT_Y, 0.7)
 	_joy_axis(JOY_AXIS_LEFT_X, 0.35)
 	await _frames(3)
 	_joy_axis(JOY_AXIS_LEFT_X, 0.8)
 	await _frames(10)
-	_check(game.motion.yaw > 0.0, "simulated LX reaches the scene motion controller")
+	_check(game.motion.body.x > 0.5 and game.motion.yaw < -0.04, "simulated LX reaches the scene motion controller")
 	_joy_axis(JOY_AXIS_LEFT_X, 0.0)
+	_joy_axis(JOY_AXIS_RIGHT_X, 0.0)
+	_joy_axis(JOY_AXIS_RIGHT_Y, 0.0)
+	var held := Vector2(game.motion.yaw, game.motion.inclination)
 	_joy_button(JOY_BUTTON_A, true)
 	await _frames(3)
 	_joy_button(JOY_BUTTON_A, false)
 	_check(game.encounter.waiting_to_speak(), "A/Cross schedules a check-in during the opening")
 	await _frames(139)
+	_check(held.y < Motion.START_ANGLE and held == Vector2(game.motion.yaw, game.motion.inclination)
+		and game.motion.body.length() < 0.001, "right-stick pose holds during A while left returns")
 	_check(game.encounter.speaker == Encounter.Speaker.LLEM, "A/Cross checks in")
 	_joy_button(JOY_BUTTON_B, true)
 	await _frames(52)
@@ -511,22 +474,27 @@ func _test_controls() -> void:
 	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.encounter.age < 0.35,
 		"holding Menu/Options restarts once")
 	_joy_button(JOY_BUTTON_START, false)
+	_check(game.encounter.ready, "held trigger cannot restart contact")
+	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	await _frames(4)
+	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.5)
+	await _frames(3)
 	_joy_button(JOY_BUTTON_LEFT_SHOULDER, true)
 	await _frames(3)
 	_joy_button(JOY_BUTTON_LEFT_SHOULDER, false)
-	_check(game.encounter.hands[0] == Encounter.Hand.WIDE, "LB/L1 cycles the left hand")
+	_check(game.encounter.hands[1] == Encounter.Hand.BREAST, "LB/L1 cycles the right hand")
 	_joy_axis(JOY_AXIS_TRIGGER_LEFT, 0.45)
 	await _frames(13)
-	_check(game._grip.x > 0.35 and game._grip.y == 0.0, "LT/L2 applies proportional left pressure")
+	_check(game._grip.y > 0.35 and game._grip.x == 0.0, "LT/L2 applies right pressure")
 	_joy_axis(JOY_AXIS_TRIGGER_LEFT, 0.0)
 	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.63)
 	await _frames(15)
-	_check(game._grip.x == 0.0 and game._grip.y > 0.55, "RT/R2 applies proportional right pressure")
+	_check(game._grip.y == 0.0 and game.motion.thrust > 0.6, "RT/R2 controls the pelvis independently")
 	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	_joy_button(JOY_BUTTON_X, true)
 	await _frames(3)
 	_joy_button(JOY_BUTTON_X, false)
-	await _frames(113)
+	await _frames(128)
 	_check(game.encounter.speaker == Encounter.Speaker.LLEM and game.encounter.line.contains("close"),
 		"X/Square says something kind")
 	await _frames(56)
@@ -543,43 +511,22 @@ func _test_rejoin_controls() -> void:
 	root.add_child(game)
 	game.begin()
 	await _frames(3)
-	_key(KEY_DOWN, true)
-	await _frames(65)
-	_key(KEY_DOWN, false)
-	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.motion.depth() <= Encounter.SLIP_DEPTH_LIMIT,
-		"the original opening pullback reaches full travel without slipping")
-	game.restart()
-	game.encounter.age = 312.0
-	game.encounter._moving_time = 280.0
-	game.encounter.finish_committed = true
-	game.encounter.arousal = 0.84
-	for frame in 64:
-		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2(0.66, -0.75), Vector2(0.85, 0.0))
-	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.motion.offset.y > 0.11 and game.motion.yaw > 0.40,
-		"combined side shift, lift and full yaw remain active even with late arousal")
-	game.motion.reset()
-	for frame in 44:
-		game.step(DT, Vector2.ZERO, Vector2.DOWN)
-	_check(game.encounter.phase == Encounter.Phase.DISENGAGED, "tilt reaches the same late slip boundary as a sweep")
-	game.restart()
-	game.encounter.age = 312.0
-	game.encounter._moving_time = 280.0
-	game.encounter.finish_committed = true
-	game.encounter.arousal = 0.84
-	game.motion.mode = Motion.Mode.SWEEP
-	game.motion.align_to(0.33, game.encounter.preferred_yaw())
-	for frame in 15:
-		_joy_axis(JOY_AXIS_RIGHT_Y, frame / 14.0)
-		await _frames(1)
-	_joy_axis(JOY_AXIS_RIGHT_Y, 0.0)
+	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.7)
+	await _frames(30)
+	_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	await _frames(35)
+	_check(not game.encounter.ready and game.encounter.phase == Encounter.Phase.ACTIVE, "trigger release alone stays active")
+	_joy_axis(JOY_AXIS_LEFT_Y, 1.0)
+	await _frames(10)
+	_joy_axis(JOY_AXIS_LEFT_Y, 0.0)
 	await _frames(37)
 	_check(game.encounter.phase == Encounter.Phase.DISENGAGED and game.stage._separation > 0.8,
-		"a fast late gamepad pullback separates the figures in the playable scene")
+		"a fast early gamepad pullback separates the figures in the playable scene")
 	await _tap_joy(JOY_BUTTON_B)
 	_check(game.encounter.phase == Encounter.Phase.REJOIN_INVITATION, "B/Circle sends the invitation after disengagement")
 	await _frames(231)
 	_check(game.encounter.phase == Encounter.Phase.ACTIVE and game.stage._separation < 0.4
-		and is_equal_approx(game.motion.depth(), game.encounter.preferred_depth())
+		and absf(game.motion.depth() - 0.22) < 0.001
 		and is_equal_approx(game.motion.yaw, game.encounter.preferred_yaw()), "rejoining resets the playable pose to Aia’s preference")
 
 	_key(KEY_DOWN, true)
@@ -598,7 +545,7 @@ func _test_rejoin_controls() -> void:
 		and summary["rejoin_agreements"] == 2 and summary["disengaged_s"] > 2.0,
 		"the playable reports count disengagements, invitations, agreements and time apart")
 	_check(slips.size() == 2 and slips[0]["cause"] == "withdrawal" and slips[0]["depth"] <= Encounter.SLIP_DEPTH_LIMIT
-		and slips[0]["outward_speed"] >= Encounter.SLIP_MIN_OUTWARD_SPEED and slips[0]["arousal"] >= Encounter.SLIP_MIN_AROUSAL,
+		and slips[0]["outward_speed"] >= Encounter.SLIP_MIN_OUTWARD_SPEED and slips[0]["arousal"] < 0.8,
 		"the report records the full trigger before motion resets")
 	game.show_title()
 	await _frames(6)
@@ -611,6 +558,7 @@ func _test_playable_arc() -> void:
 	root.add_child(game)
 	game.begin()
 	game.set_physics_process(false)
+	game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0, 0.5))
 	for frame in 1030:
 		game.step(DT, Vector2.ZERO, Vector2.ZERO)
 	game.encounter.check_in()
@@ -620,7 +568,7 @@ func _test_playable_arc() -> void:
 	var played := false
 	for frame in 1600:
 		var sweep := sin(frame * DT * TAU * 0.75) * 0.45
-		game.step(DT, Vector2.ZERO, Vector2(0.0, sweep))
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0, 0.5 + sweep * 0.39))
 		if game._climax_audio.playing:
 			played = true
 			break
@@ -671,9 +619,7 @@ func _test_title_and_rig() -> void:
 	await _tap_joy(JOY_BUTTON_DPAD_DOWN)
 	await _tap_joy(JOY_BUTTON_A)
 	_check(title.page == Title.Page.CONTROLS, "the gamepad opens the steering and controls guide")
-	var steering := root.gui_get_focus_owner() as OptionButton
-	_check(steering != null and steering.selected == Motion.Mode.TILT, "tilt is the default steering style")
-	_select_option(steering, Motion.Mode.SWEEP)
+	_check(root.gui_get_focus_owner() == title._entry_focus[Title.Page.CONTROLS], "Back has focus")
 	await _tap_joy(JOY_BUTTON_B)
 	await _tap_joy(JOY_BUTTON_DPAD_DOWN)
 	await _tap_joy(JOY_BUTTON_A)
@@ -689,7 +635,7 @@ func _test_title_and_rig() -> void:
 	await _tap_joy(JOY_BUTTON_A)
 	await _tap_joy(JOY_BUTTON_A)
 	_check(not title.visible and game.stage.visible, "Begin scene starts gameplay from the consent card")
-	_check(game.motion.mode == Motion.Mode.SWEEP and game.hud.pad, "the menu steering selection and pad prompts reach the scene")
+	_check(game.encounter.ready and game.hud.pad, "the menu steering selection and pad prompts reach the scene")
 	_check(game.stage.aia._skin.albedo_color == Appearance.SKIN_COLORS[5]
 		and game.stage.aia._hair.albedo_color == Appearance.HAIR_COLORS[4]
 		and game.stage.aia._hair_styles[1].visible,
@@ -714,12 +660,9 @@ func _test_title_and_rig() -> void:
 		"the anatomy moves with the rig at a fixed proportion")
 	_test_aia_touch(game)
 	game.restart()
-	for hand in 2:
-		game.encounter.cycle_hand(hand)
-		game.encounter.cycle_hand(hand)
-	for frame in 275:
-		game.step(DT, Vector2.ZERO, Vector2.ZERO)
-	_check(game.encounter.joined == [true, true], "both hand offers reach the joined pose")
+	for frame in 90:
+		game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0.42, 0.5))
+	_check(game.stage.aia._hands[1].position.distance_to(game.stage.llem._hands[1].position) < 0.09, "joined palms touch")
 	for hand in 2:
 		var forearm: MeshInstance3D = game.stage.aia._forearms[hand]
 		_check(is_equal_approx(forearm.basis.y.length(), 0.285),
@@ -770,12 +713,30 @@ func _test_weight_shapes() -> void:
 
 
 func _test_aia_touch(game: Main) -> void:
+	for weight in Appearance.WEIGHT_NAMES.size():
+		game.title.appearances[0].weight = weight
+		game.begin()
+		for placement in [Encounter.Hand.PALM, Encounter.Hand.BREAST, Encounter.Hand.BUTTOCK]:
+			for frame in 56:
+				game.step(DT, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2(0.42, 0.5))
+			var rig := game.stage
+			var palm := rig.llem._hands[1].position
+			var cradle := rig.llem._hands[0].position - rig.aia.head.position
+			_check(cradle.y < -0.05 and cradle.length() < 0.18, "left hand follows the head at weight %d" % weight)
+			var target := rig.aia._hands[1].position
+			if placement == Encounter.Hand.BREAST:
+				target = rig.aia.torso.transform * rig.aia._breasts[1].position
+			elif placement == Encounter.Hand.BUTTOCK:
+				target = rig.aia.torso.transform * Vector3(0.96, -0.35, 0)
+			_check(palm.distance_to(target) < 0.16, "right hand reaches placement %d at weight %d" % [placement, weight])
+			game.encounter.cycle_hand(1)
 	var before := game.stage._touch_pose
 	game.restart()
 	_check(game.stage._touch_pose != before, "a restart picks a different Aia hand placement")
 	for pattern in Stage.AIA_TOUCH_POSES.size():
 		game.restart()
 		game.stage._touch_pose = pattern
+		game.encounter.cycle_hand(1)
 		for frame in 96:
 			game.step(DT, Vector2.ZERO, Vector2.ZERO)
 		for hand in 2:

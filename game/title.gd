@@ -2,7 +2,6 @@ extends Control
 
 signal start_requested
 
-const Motion := preload("res://game/motion.gd")
 const Appearance := preload("res://game/appearance.gd")
 const LearningLinks := preload("res://game/learning_links.gd")
 const MenuStyle := preload("res://game/menu_style.gd")
@@ -10,15 +9,12 @@ const SERIF := preload("res://assets/NotoSerif-Regular.ttf")
 const TOGETHER := preload("res://assets/together.svg")
 const BOLD := preload("res://assets/NotoSans-Bold.ttf")
 const INTRO := "Porn can make sex look intense, even aggressive. Sex can be energetic and tender. Listen to each other and talk about what feels good."
-const STEERING := [
-	"Tilt lightly for slow movement. Hold to keep moving, then release to stop. Try rocking the right stick gently up and down.",
-	"Sweep out to move. A quicker sweep moves faster. Hold still or release to stop. Sweep the other way to come back.",
-]
 const CONTROLS := [
-	["Lift or lower  /  turn", "Left stick", "W/S  /  A/D"],
-	["Shift sideways  /  change depth", "Right stick", "Arrow keys"],
-	["Move the left  /  right hand", "LB/RB  ·  L1/R1", "Z/C"],
-	["Change left  /  right hand pressure", "LT/RT  ·  L2/R2", "Tap Q/E"],
+	["Thrust  ·  press lightly to start", "RT  ·  R2", "Hold / release E"],
+	["Sway  /  move forward or back", "Left stick", "Arrow keys"],
+	["Raise or lower chest  /  turn", "Right stick", "W/S  /  A/D"],
+	["Right hand  ·  hand, breast, buttock", "LB  ·  L1", "C"],
+	["Squeeze with the right hand", "LT  ·  L2", "Tap Q"],
 	["Check in with Aia", "A  ·  Cross", "Space"],
 	["Say something kind", "X  ·  Square", "F"],
 	["Kiss", "Y  ·  Triangle", "K"],
@@ -36,7 +32,6 @@ enum Field { SKIN, STYLE, COLOR, WEIGHT }
 
 var appearances: Array[Appearance] = [Appearance.new(false), Appearance.new(true)]
 var page := Page.MENU
-var steering := Motion.Mode.TILT
 
 var _layout := Control.new()
 var _pages: Array[Control] = []
@@ -172,27 +167,22 @@ func _build_appearance() -> void:
 func _build_controls() -> void:
 	var panel := _new_page()
 	var back := _header(panel, "Controls")
-	var mode := _option(panel, ["Tilt to move", "Sweep to move"], Rect2(69, 139, 232, 46))
-	_entry_focus.append(mode)
-	_wire_vertical([mode, back])
-	var intro := _label(panel, STEERING[steering], Rect2(331, 132, 877, 67), 19, MenuStyle.INK, MenuStyle.FONT, true)
-	intro.add_theme_constant_override("line_spacing", 4)
-	mode.item_selected.connect(func(index: int) -> void:
-		steering = index as Motion.Mode
-		intro.text = STEERING[steering])
+	_entry_focus.append(back)
+	_label(panel, "Set your posture with the right stick. It holds when you let go. The left stick returns to centre. Use RT for the rhythm and add forward or backward movement for more range.",
+		Rect2(72, 131, 1115, 68), 19, MenuStyle.INK, MenuStyle.FONT, true)
 	_panel(panel, Rect2(66, 207, 1146, 408))
 	_label(panel, "Action", Rect2(95, 220, 482, 34), 16, MenuStyle.ACCENT, BOLD)
 	_label(panel, "Controller", Rect2(607, 220, 293, 34), 16, MenuStyle.ACCENT, BOLD)
 	_label(panel, "Keyboard", Rect2(958, 220, 190, 34), 16, MenuStyle.ACCENT, BOLD)
 	for index in CONTROLS.size():
-		var y := 260.0 + index * 39.0
+		var y := 260.0 + index * 35.0
 		if index % 2 == 0:
-			_panel(panel, Rect2(83, y - 2, 1112, 36), Color("#3d293d"), Color.TRANSPARENT, 5)
+			_panel(panel, Rect2(83, y - 2, 1112, 33), Color("#3d293d"), Color.TRANSPARENT, 5)
 		var row: Array = CONTROLS[index]
 		_label(panel, row[0], Rect2(95, y, 493, 30), 17, MenuStyle.INK)
 		_label(panel, row[1], Rect2(607, y, 320, 30), 17, MenuStyle.INK)
 		_label(panel, row[2], Rect2(958, y, 230, 30), 17, MenuStyle.INK)
-	var tip := "Release to stop moving. Start again whenever you like. Aia’s requests leave you in control."
+	var tip := "Llem supports Aia’s head with his left hand. Keep the left stick near centre to avoid slipping out."
 	_label(panel, tip, Rect2(72, 617, 1080, 36), 17, MenuStyle.MUTED)
 
 

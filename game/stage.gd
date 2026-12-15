@@ -27,11 +27,10 @@ var _cycle := 0.0
 var _follow := 0.0
 var _soften := 0.0
 var _withdraw := 0.0
-var _reach := 0.0
+var _fingers: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _mood := 0.0
 var _attention := 0.0
 var _shadow: MeshInstance3D
-var _palm_shadows: Array[MeshInstance3D] = []
 var _wrists: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _hand_contact: Array[float] = [0.0, 0.0]
 var _touch_pose := randi_range(0, AIA_TOUCH_POSES.size() - 1)
@@ -58,7 +57,6 @@ func reset_pose() -> void:
 	_follow = 0.0
 	_soften = 0.0
 	_withdraw = 0.0
-	_reach = 0.0
 	_mood = 0.0
 	_attention = 0.0
 	_hand_contact = [0.0, 0.0]
@@ -91,7 +89,6 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2,
 	var listening := speaking and encounter.speaker == Encounter.Speaker.LLEM
 	_attention = lerpf(_attention, 1.0 if listening else 0.0, blend)
 	_mood = lerpf(_mood, clampf(0.85 * _soften + smile + kiss, 0.0, 1.0), blend)
-	_reach = lerpf(_reach, 1.0 if encounter.needs_right_space() and active else 0.0, blend * 0.50)
 	_cycle += delta * (1.67 + 1.7 * encounter.pace + 0.19 * sin(0.51 * _clock))
 	var breath := sin(_cycle) * 0.014 + voiced_breath.x * 0.030
 	var eased := smoothstep(0.0, 1.0, _separation)
@@ -100,10 +97,10 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2,
 	var lean := (_soften * 0.054 + 0.015 * smile + 0.028 * _attention) * (1.0 - kiss)
 	var ease_y := 0.022 + lean + breath + climax * 0.068
 	var woman_hips := Vector3(0.0, 0.706 - follow * 0.34, 0.27 - tension * 0.035 + follow)
-	var woman_shoulders := Vector3(-_reach * 0.036, 0.728 + ease_y + kiss * 0.055,
+	var woman_shoulders := Vector3(0.0, 0.728 + ease_y + kiss * 0.055,
 		-0.62 - tension * 0.040 + lean * 0.40 + follow * 0.35)
 	var woman_head := Vector3(
-		0.011 + eased * 0.065 + tension * 0.061 - _reach * 0.030,
+		0.011 + eased * 0.065 + tension * 0.061,
 		0.835 + breath * 0.54 + climax * 0.034 + kiss * 0.078 + lean * 1.23 + nod * 0.019,
 		-0.905 - tension * 0.019 + kiss * 0.041 + lean * 0.92 + follow * 0.45
 	)
@@ -116,18 +113,25 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2,
 	aia.expression(_mood, tension, maxf(voice.x, climax * 0.40) * (1.0 - kiss), -tension)
 
 	var pivot := Vector3(0.0, 1.006 + eased * 0.27, 0.36 + eased * 0.24)
-	var man_hips := pivot + _pose_offset
+	var man_hips := pivot + _pose_offset + Vector3(0, 0.065, 0.09) * (1.0 - smoothstep(0.0, 0.18, encounter.age))
 	var man_breath := 0.012 * sin(_cycle * 0.92 + 1.36) + voiced_breath.y * 0.020
-	var man_shoulders := Vector3(0.0, 1.379 + man_breath + eased * 0.23, -0.55 + eased * 0.44)
-	man_shoulders = (man_shoulders - pivot).rotated(Vector3.UP, _pose_yaw) + pivot
-	man_shoulders += _pose_offset * 0.55
+	var man_right := Vector3.RIGHT.rotated(Vector3.UP, _pose_yaw)
+	var lift := sin(motion.inclination)
+	var man_shoulders := pivot + Vector3(0, 0.083 + 0.72 * lift + man_breath,
+		-0.98 * cos(motion.inclination) + eased * 0.35).rotated(Vector3.UP, _pose_yaw)
+	man_shoulders += Vector3(motion.body.x * 0.10, 0, motion.body.y * 0.12).rotated(Vector3.UP, _pose_yaw)
 	man_shoulders = man_shoulders.lerp(Vector3(0.031, 1.23, -0.66), kiss)
+	_place_hands(encounter, grip.y, woman_head, eased, blend)
+	# Keep both wrists in reach, even when yaw and lift are at opposite limits.
+	for iteration in 4:
+		for index in 2:
+			var anchor := _wrists[index] - man_right * (index * 2 - 1) * 0.235
+			man_shoulders = anchor + (man_shoulders - anchor).limit_length(llem.arm_reach_limit())
 	var man_head := man_shoulders + Vector3(0.0, 0.016 + eased * 0.031, -0.213).rotated(Vector3.UP, _pose_yaw)
 	man_head = man_head.lerp(woman_head + Vector3(0.028, 0.221, 0.043), kiss)
 	var man_gaze := (woman_head - man_head).normalized()
 	var gaze_blend := 0.34 - _attention * 0.2
 	man_gaze = man_gaze.lerp(Vector3(0.02, -0.78, -0.62), gaze_blend * (1.0 - kiss))
-	var man_right := Vector3.RIGHT.rotated(Vector3.UP, _pose_yaw)
 	llem.pose_body(man_hips, man_shoulders, man_head, man_gaze, Vector3.FORWARD,
 		man_right, (1.0 - kiss) * smoothstep(0.0, 0.095, absf(fposmod(_clock + 1.7, 5.3) - 0.11)), true)
 	llem.expression(_mood * 0.7, tension * 0.3, voice.y * (1.0 - kiss), 0.0)
@@ -149,39 +153,52 @@ func pose(delta: float, motion: Motion, encounter: Encounter, grip: Vector2,
 			woman_shoulders, man_shoulders, man_right)
 
 
+func _place_hands(encounter: Encounter, pressure: float, skull: Vector3, eased: float, blend: float) -> void:
+	var left := skull + Vector3(-0.15, -0.075, 0.06)
+	var right := Vector3(0.54, 0.842, -0.53)
+	var fingers := Vector3(0.024, -0.016, -0.126)
+	if encounter.withdrawn:
+		right = Vector3(0.51, 0.75, -0.29)
+	else:
+		match encounter.hands[1]:
+			Encounter.Hand.BREAST:
+				var breast := aia.torso.transform * aia._breasts[1].transform
+				right = breast.origin + Vector3(breast.basis.x.length() + 0.045 - 0.012 * pressure,
+					breast.basis.z.length() * 0.72, 0.025)
+				fingers = Vector3(-0.102, 0.018, -0.063)
+			Encounter.Hand.BUTTOCK:
+				right = aia.torso.transform * Vector3(0.95, -0.265, 0.04)
+				right += Vector3(0.046 - 0.012 * pressure, 0.035, -0.012)
+				fingers = Vector3(-0.008, -0.052, 0.117)
+	for index in 2:
+		var target := left if index == 0 else right
+		var tips := Vector3(0.11, -0.041, -0.055) if index == 0 else fingers
+		var side := index * 2 - 1
+		target = target.lerp(Vector3(side * 0.42, 0.86, -0.28), eased)
+		_wrists[index] = _wrists[index].lerp(target, blend)
+		_fingers[index] = _fingers[index].lerp(tips, blend)
+
+
 func _pose_arms(index: int, side: float, encounter: Encounter, grip: float, eased: float,
 		kiss: float, blend: float, aia_shoulders: Vector3, man_shoulders: Vector3,
 		man_right: Vector3) -> void:
-	var target := Vector3(side * 0.402, MATTRESS + 0.031, -0.51)
-	match encounter.hands[index]:
-		Encounter.Hand.WIDE:
-			target = Vector3(side * 0.747, MATTRESS + 0.031, -0.37)
-		Encounter.Hand.OFFER:
-			target = Vector3(side * 0.64, MATTRESS + 0.054, -0.565)
-	target = target.lerp(Vector3(side * 0.402, MATTRESS + 0.031, -0.26), eased)
-	_wrists[index] = _wrists[index].lerp(target, blend)
-	var upper_wrist := _wrists[index]
-	_palm_shadows[index].position = Vector3(upper_wrist.x, MATTRESS + 0.002, upper_wrist.z - 0.05)
-	var upper_elbow := Vector3(
-		lerpf(side * 0.35 + man_shoulders.x * 0.50, upper_wrist.x, 0.52) + kiss * 0.14 * side + side * maxf(0.0, 1.4 - man_shoulders.y) * 0.32,
-		1.04 + eased * 0.15 - kiss * 0.087,
-		lerpf(-0.39 + eased * 0.23 + _pose_offset.z * 0.29, upper_wrist.z, 0.16)
-	)
-	llem.pose_arm(index, man_shoulders + side * man_right * 0.235,
-		upper_elbow, upper_wrist, upper_wrist + Vector3(side * 0.015, -0.006, -0.125),
-		Vector3.RIGHT, grip)
+	var shoulder_joint := man_shoulders + side * man_right * 0.235
+	var hint := Vector3(side * (0.72 + kiss * 0.07), 0.98 + eased * 0.16, -0.19)
+	var axis := _fingers[index].cross(Vector3.UP).normalized()
+	llem.reach_arm(index, shoulder_joint, _wrists[index], hint, _fingers[index],
+		0.18 if index == 0 else (0.0 if encounter.withdrawn else grip), axis)
 
 	var shoulder := aia_shoulders + Vector3(side * 0.215, -0.014, 0.034)
 	_pose_aia_arm(index, side, shoulder, encounter, blend)
 
 
 func _pose_aia_arm(index: int, side: float, shoulder: Vector3, encounter: Encounter, blend: float) -> void:
-	var hand_lift := maxf(_gesture, _reach * 0.7) if index == 1 else 0.0
+	var hand_lift := _gesture if index == 1 else 0.0
 	_hand_contact[index] = lerpf(_hand_contact[index], 1.0 if encounter.joined[index] else 0.0, blend)
 	var hold := _hand_contact[index]
 	var elbow_hint := Vector3(side * 0.62, MATTRESS + 0.10 + hand_lift * 0.18, -0.39)
 	var wrist := Vector3(side * 0.57, MATTRESS + 0.052 + hand_lift * 0.41, -0.86)
-	wrist = wrist.lerp(Vector3(side * 0.61, MATTRESS + 0.049, -0.70), hold)
+	wrist = wrist.lerp(_wrists[index] + Vector3(0.021, -0.053, -0.132), hold)
 	var finger_offset := Vector3(side * 0.028, 0.006 + hand_lift * 0.13,
 		lerpf(-0.114 + hand_lift * 0.06, 0.13, hold))
 
@@ -191,7 +208,7 @@ func _pose_aia_arm(index: int, side: float, shoulder: Vector3, encounter: Encoun
 	if not forearm and shoulder.distance_to(_touch_wrist(touch_frame)) > reach:
 		touch_frame = llem.arm_contact_frame(index, true)
 	var eligible := encounter.phase == Encounter.Phase.ACTIVE and _clock > 0.30
-	eligible = eligible and encounter.hands[index] != Encounter.Hand.OFFER
+	eligible = eligible and encounter.hands[index] != Encounter.Hand.PALM and not (index == 1 and encounter.withdrawn)
 	eligible = eligible and shoulder.distance_to(_touch_wrist(touch_frame)) <= reach
 	if eligible:
 		var tracking := 1.0 if _body_touch[index] < 0.01 else minf(blend * 3.2, 1.0)
@@ -291,8 +308,6 @@ func _build_room() -> void:
 
 	_build_details(frame, pillow, throw)
 	_shadow = _contact_shadow(Vector2(1.59, 2.72), Vector3(0.0, MATTRESS + 0.001, 0.0), 0.71)
-	for hand in 2:
-		_palm_shadows.append(_contact_shadow(Vector2(0.32, 0.48), Vector3.ZERO, 0.6))
 	_contact_shadow(Vector2(3.65, 4.61), Vector3(0.0, 0.05, 0.0), 0.84)
 	_contact_shadow(Vector2(0.82, 0.82), Vector3(-2.35, 0.013, 2.65), 0.63)
 	# Slim piping along the folded cover and the pillow edge.

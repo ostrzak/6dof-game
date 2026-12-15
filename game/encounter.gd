@@ -4,12 +4,11 @@ const Speech := preload("res://game/speech.gd")
 
 enum Phase { ACTIVE, COMPLETE, DISENGAGED, REJOIN_INVITATION }
 enum Speaker { AIA, LLEM }
-enum Hand { SHOULDER, WIDE, OFFER }
+enum Hand { HEAD, PALM, BREAST, BUTTOCK }
 enum Prompt { NONE, CHECK_IN, AFFIRM, REJOIN }
-enum Advice { NONE, PACE, DEPTH, YAW, WIDER_RIGHT, LEFT_GENTLER, RIGHT_GENTLER, LEFT_FIRMER, RIGHT_FIRMER, FASTER }
+enum Advice { NONE, PACE, DEPTH, YAW, RIGHT_GENTLER, RIGHT_FIRMER, FASTER }
 
 const LENGTH := 324.0
-const SPACE_REQUEST_AFTER := 23.0
 const STAY_STILL_AFTER := 6.0
 const RHYTHM_REQUEST_AFTER := 13.0
 const RHYTHM_REQUEST_INTERVAL := 83.0
@@ -46,7 +45,7 @@ const ALIGNMENT_CONFIRM_COOLDOWN := 6.5
 
 const SLIP_DEPTH_LIMIT := 0.04
 const SLIP_MIN_OUTWARD_SPEED := 0.32
-const SLIP_MIN_AROUSAL := 0.80
+
 
 const BASE_AROUSAL := 0.10
 const AROUSAL_PACE_GAIN := 0.0117
@@ -57,6 +56,7 @@ const MAX_PACE_AROUSAL := 0.76
 const FINISH_COMMIT_AROUSAL := 0.56
 const FINISH_RAMP_TIME := 45.0
 
+var ready := false
 var phase := Phase.ACTIVE
 var age := 0.0
 var speaker := Speaker.AIA
@@ -79,8 +79,9 @@ var arousal := BASE_AROUSAL
 var finish_committed := false
 var climax_at := -INF
 var alignment_confirmed_at := -INF
-var hands: Array[Hand] = [Hand.SHOULDER, Hand.SHOULDER]
-var joined: Array[bool] = [false, false]
+var hands: Array[Hand] = [Hand.HEAD, Hand.PALM]
+var joined: Array[bool] = [false, true]
+var withdrawn := false
 
 var _reaction_due := 2.0
 var _good_run := 0.0
@@ -106,7 +107,7 @@ var _spoken_idle := false
 var _gesture_until := -INF
 var _climax_interrupted := false
 var _kiss_at := -INF
-var _offer_at: Array[float] = [INF, INF]
+var _offer_at := INF
 var _next_feedback_at := 2.75
 var _strain := 0.0
 var _slow_motion := 0.0
@@ -166,42 +167,27 @@ func kiss() -> bool:
 
 
 func cycle_hand(hand: int) -> void:
-	if phase != Phase.ACTIVE:
+	if phase != Phase.ACTIVE or hand != 1:
 		return
-	hands[hand] = ((int(hands[hand]) + 1) % Hand.size()) as Hand
-	joined[hand] = false
-	_offer_at[hand] = INF
-	if (hand == 0 and request == Advice.LEFT_FIRMER) or (hand == 1 and request == Advice.RIGHT_FIRMER):
+	hands[1] = (1 + int(hands[1]) % 3) as Hand
+	joined[1] = false
+	withdrawn = false
+	_offer_at = INF
+	_offer_pending = hands[1] == Hand.PALM
+	if request in [Advice.RIGHT_FIRMER, Advice.RIGHT_GENTLER]:
 		_clear_request("withdrawn")
-	if hands[hand] == Hand.OFFER:
-		# Two bumpers can arrive on neighboring ticks. Treat palms offered
-		# during the same question as a single turn, with independent grips.
-		if _offer_at[1 - hand] < INF:
-			_offer_at[hand] = _offer_at[1 - hand]
-		else:
-			_offer_pending = true
-			_service_offers()
-	elif hand == 1 and hands[hand] == Hand.WIDE and _moving_time >= SPACE_REQUEST_AFTER:
-		if request == Advice.WIDER_RIGHT:
-			_confirmation = 0.0
-		elif _can_talk() and age - positive_at > 3.0:
-			_respond("That gives my shoulder more room. Thanks.")
+	if _reply_kind == "grip":
+		_reply_kind = ""
+	if not ready:
+		_service_offers()
 
 
 func _service_offers() -> void:
 	if not _offer_pending or not _can_talk() or phase != Phase.ACTIVE:
 		return
 	_offer_pending = false
-	var offering := false
-	for hand in 2:
-		if hands[hand] == Hand.OFFER and not joined[hand] and _offer_at[hand] == INF:
-			offering = true
-	if not offering:
-		return
 	_say(Speaker.LLEM, _pick(["Would you like to hold my hand?", "Want to hold hands?"]))
-	for hand in 2:
-		if hands[hand] == Hand.OFFER and not joined[hand]:
-			_offer_at[hand] = speech_until + TURN_GAP
+	_offer_at = speech_until + TURN_GAP
 
 
 func advance(delta: float, movement_pace: float, depth: float = 0.5, angle: float = 0.0,
@@ -276,16 +262,10 @@ func advice_followed(which: Advice, grip: Vector2) -> bool:
 			return _within_depth_range()
 		Advice.YAW:
 			return _within_yaw_range()
-		Advice.WIDER_RIGHT:
-			return not needs_right_space()
-		Advice.LEFT_GENTLER:
-			return grip.x <= GRIP_MAX.x
 		Advice.RIGHT_GENTLER:
 			return grip.y <= GRIP_MAX.y
-		Advice.LEFT_FIRMER:
-			return joined[0] and grip.x >= GRIP_MIN.x and grip.x <= GRIP_MAX.x
 		Advice.RIGHT_FIRMER:
-			return joined[1] and grip.y >= GRIP_MIN.y and grip.y <= GRIP_MAX.y
+			return not withdrawn and grip.y >= GRIP_MIN.y and grip.y <= GRIP_MAX.y
 	return false
 
 
@@ -299,7 +279,7 @@ func rumble() -> Vector2:
 
 
 func _slipped_out(outward_speed: float) -> bool:
-	if _depth > SLIP_DEPTH_LIMIT or outward_speed < SLIP_MIN_OUTWARD_SPEED or arousal < SLIP_MIN_AROUSAL:
+	if _depth > SLIP_DEPTH_LIMIT or outward_speed < SLIP_MIN_OUTWARD_SPEED:
 		return false
 	_gesture_until = age + 1.6
 	_disengage()
@@ -325,7 +305,7 @@ func _update_active(delta: float, movement_pace: float, grip: Vector2, has_motio
 	var pace_ok := pace >= COMFORT_PACE.x and pace <= COMFORT_PACE.y
 	var fit := alignment_fit()
 	_update_hands(grip)
-	var hands_ok := grip_comfortable() and not needs_right_space()
+	var hands_ok := grip_comfortable()
 	relaxed = pace_ok and fit > COMFORT_FIT_MIN and hands_ok
 	var desired_comfort := 0.90 if relaxed else lerpf(0.70, 0.21, smoothstep(COMFORT_PACE.y, 1.0, pace))
 	desired_comfort = minf(desired_comfort, lerpf(0.27, 0.96, fit))
@@ -380,11 +360,9 @@ func _update_request(delta: float, grip: Vector2) -> void:
 	if addressed in [Advice.DEPTH, Advice.YAW]:
 		# The alignment response waits until both axes are back in range.
 		return
-	if addressed == Advice.WIDER_RIGHT:
-		_reply_kind = "room"
-	elif addressed in [Advice.PACE, Advice.FASTER]:
+	if addressed in [Advice.PACE, Advice.FASTER]:
 		_reply_kind = "pace"
-	elif joined[0] or joined[1]:
+	elif not withdrawn:
 		_reply_kind = "grip"
 	else:
 		_reply_kind = "release"
@@ -436,17 +414,16 @@ func _update_reactions(positive: bool) -> void:
 	if _reply_kind != "":
 		var kind := _reply_kind
 		_reply_kind = ""
-		if (tension > 0.45 and kind != "room") or age - positive_at > 3.6:
+		if tension > 0.45 or age - positive_at > 3.6:
 			return
 		match kind:
-			"room":
-				_respond("That gives my shoulder more room. Thanks.")
-				_after("Of course.")
 			"pace":
 				if positive:
 					_respond(_pick(["Yeah, that’s the pace I meant.", "There you go. Stay with me.", "That’s just right."]))
 			"grip":
-				if grip_comfortable():
+				if grip_comfortable() and not joined[1]:
+					_respond("That hold feels good.")
+				elif grip_comfortable():
 					_respond(_pick(["That hold feels good.", "Yeah, hold my hand like that.", "I like having your hand in mine."]))
 			"release":
 				_respond("Thanks for listening.")
@@ -473,7 +450,7 @@ func _update_reactions(positive: bool) -> void:
 		return
 	if age < _reaction_due or _good_run < 0.95 or age - _kiss_at < KISS_LENGTH or tension > 0.3:
 		return
-	if (joined[0] or joined[1]) and age - positive_at > 24.0:
+	if joined[1] and _good_run > 7.0 and age - positive_at > 24.0:
 		_respond(_pick(["That hold feels good.", "Yeah, hold my hand like that.", "I like having your hand in mine."]))
 	elif _good_run > 10.0:
 		_respond(_pick(["I like this rhythm.", "I love the way you look at me.",
@@ -529,40 +506,27 @@ func _moving_slowly() -> bool:
 func _update_hands(grip: Vector2) -> void:
 	_firm_hand = -1
 	_light_hand = -1
-	for hand in 2:
-		var strength := grip[hand]
-		var firm := GRIP_MAX[hand]
-		var light := GRIP_MIN[hand]
-		if joined[hand] and strength > firm:
-			_firm_hand = hand
-			if strength >= firm + GRIP_RELEASE_MARGIN:
-				joined[hand] = false
-				if age - climax_at < CLIMAX_CUE_LENGTH:
-					_climax_interrupted = true
-					_next_peak_line = INF
-				_cancel_prompt()
-				_ask_for_gentler_grip(hand)
-				_next_feedback_at = age + 5.0
-		elif joined[hand] and strength < light:
-			_light_hand = hand
-	if not _can_talk():
-		return
-	var answered := false
-	var accepted := false
-	for hand in 2:
-		if not joined[hand] and age >= _offer_at[hand]:
-			answered = true
-			_offer_at[hand] = INF
-			if comfort >= 0.51 and grip[hand] <= GRIP_MAX[hand]:
-				joined[hand] = true
-				accepted = true
-	if answered:
-		_say(Speaker.AIA, "Yes. I’d like that." if accepted else "I’d rather keep my hand here.")
+	if age >= _offer_at and _can_talk():
+		_offer_at = INF
+		joined[1] = comfort >= 0.51 and grip.y <= GRIP_MAX.y
+		withdrawn = not joined[1]
+		_say(Speaker.AIA, "Yes. I’d like that." if joined[1] else "I’d rather keep my hand here.")
 		_next_feedback_at = speech_until + 0.6
-
-
-func needs_right_space() -> bool:
-	return _moving_time >= SPACE_REQUEST_AFTER and hands[1] == Hand.SHOULDER
+	if withdrawn or (hands[1] == Hand.PALM and not joined[1]):
+		return
+	if grip.y > GRIP_MAX.y:
+		_firm_hand = 1
+		if grip.y >= GRIP_MAX.y + GRIP_RELEASE_MARGIN:
+			joined[1] = false
+			withdrawn = true
+			if peak_active():
+				_climax_interrupted = true
+				_next_peak_line = INF
+			_cancel_prompt()
+			_ask_for_gentler_grip()
+			_next_feedback_at = age + 5.0
+	elif grip.y < GRIP_MIN.y and (grip.y > 0.06 or request == Advice.RIGHT_FIRMER):
+		_light_hand = 1
 
 
 func preferred_depth() -> float:
@@ -577,16 +541,10 @@ func _give_feedback(asked: bool = true) -> void:
 	var which := Advice.NONE
 	var words: Array = []
 	if _firm_hand >= 0:
-		which = Advice.LEFT_GENTLER if _firm_hand == 0 else Advice.RIGHT_GENTLER
-	elif _light_hand == 0:
-		which = Advice.LEFT_FIRMER
-		words = ["A little firmer with your left hand, please.", "Hold on a little more with your left hand."]
+		which = Advice.RIGHT_GENTLER
 	elif _light_hand == 1:
 		which = Advice.RIGHT_FIRMER
 		words = ["A little firmer with your right hand, please.", "Hold on a little more with your right hand."]
-	elif needs_right_space():
-		which = Advice.WIDER_RIGHT
-		words = ["Could you brace a little wider on your right?", "I need a bit more room by my shoulder. Move your right hand out?"]
 	elif pace_goal > 0.0 and not advice_followed(request, Vector2.ZERO):
 		which = request
 		if request == Advice.PACE:
@@ -613,7 +571,7 @@ func _give_feedback(asked: bool = true) -> void:
 		words = ["A little faster would feel good.", "A little quicker, maybe?"]
 	elif not asked:
 		return
-	elif joined[0] or joined[1]:
+	elif joined[1] and _moving_time > 10.0:
 		_respond(_pick(["That hold feels good.", "Yeah, hold my hand like that.", "I like having your hand in mine."]))
 		return
 	elif pace >= COMFORT_PACE.x:
@@ -623,19 +581,16 @@ func _give_feedback(asked: bool = true) -> void:
 		_respond(_pick(["I’m comfortable here. Take your time.", "I like that we can take our time.", "It’s nice just being close like this."]))
 		return
 	if not asked and age < _next_request_repeat and request != Advice.NONE:
-		if which == request or (_firm_hand < 0 and which != Advice.WIDER_RIGHT):
+		if which == request or _firm_hand < 0:
 			return
 	if _firm_hand >= 0:
-		_ask_for_gentler_grip(_firm_hand)
+		_ask_for_gentler_grip()
 	else:
 		_say(Speaker.AIA, _pick(words), which)
 
 
-func _ask_for_gentler_grip(hand: int) -> void:
-	if hand == 0:
-		_say(Speaker.AIA, _pick(["Softer with your left hand, please.", "Loosen your left hand a little?"]), Advice.LEFT_GENTLER)
-	else:
-		_say(Speaker.AIA, _pick(["Softer with your right hand, please.", "Loosen your right hand a little?"]), Advice.RIGHT_GENTLER)
+func _ask_for_gentler_grip() -> void:
+	_say(Speaker.AIA, _pick(["Softer with your right hand, please.", "Loosen your right hand a little?"]), Advice.RIGHT_GENTLER)
 
 
 func _disengage() -> void:
@@ -695,6 +650,8 @@ func _answer() -> void:
 	match prompt:
 		Prompt.REJOIN:
 			phase = Phase.ACTIVE
+			withdrawn = false
+			_offer_pending = hands[1] == Hand.PALM
 			_idle = 0.0
 			_next_feedback_at = age + 2.6
 			_reaction_due = age + 5.0
@@ -739,11 +696,10 @@ func _release_hands() -> void:
 	_kiss_at = -INF
 	_firm_hand = -1
 	_light_hand = -1
-	for hand in 2:
-		joined[hand] = false
-		_offer_at[hand] = INF
-		if hands[hand] == Hand.OFFER:
-			hands[hand] = Hand.SHOULDER
+	joined[1] = false
+	_offer_at = INF
+	_offer_pending = false
+	withdrawn = true
 
 
 func _complete() -> void:
@@ -770,7 +726,7 @@ func _say(who: Speaker, message: String, suggestion: Advice = Advice.NONE) -> vo
 		request = suggestion
 		_next_request_repeat = age + 14.0
 		var about_grip := suggestion in [
-			Advice.LEFT_FIRMER, Advice.RIGHT_FIRMER, Advice.LEFT_GENTLER, Advice.RIGHT_GENTLER]
+			Advice.RIGHT_FIRMER, Advice.RIGHT_GENTLER]
 		_next_feedback_at = speech_until + (0.8 if about_grip else 3.8)
 		_reply_kind = ""
 		if request in [Advice.DEPTH, Advice.YAW]:
